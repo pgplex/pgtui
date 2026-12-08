@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // KeyBinding represents a keyboard shortcut
@@ -75,8 +76,8 @@ func GetStructureViewKeys() []KeyBinding {
 	}
 }
 
-// Render creates the help view
-func Render(width, height int, theme lipgloss.Style) string {
+// content generates the scrollable shortcut list.
+func content() string {
 	titleStyle := lipgloss.NewStyle().
 		Bold(true).
 		Foreground(lipgloss.Color("62")).
@@ -155,15 +156,71 @@ func Render(width, height int, theme lipgloss.Style) string {
 	}
 	b.WriteString("\n")
 
-	b.WriteString(lipgloss.NewStyle().Faint(true).Render("Press '?' or Esc to close help"))
+	return strings.TrimRight(b.String(), "\n")
+}
 
-	// Wrap in a box
-	boxStyle := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("62")).
-		Padding(1, 2).
-		Width(width - 4).
-		Height(height - 4)
+// Model tracks the visible part of the help screen.
+type Model struct {
+	width, height int
+	offset        int
+}
 
-	return boxStyle.Render(b.String())
+// SetSize updates the available terminal size and clamps the scroll position.
+func (m *Model) SetSize(width, height int) {
+	m.width, m.height = max(0, width), max(0, height)
+	m.clamp()
+}
+
+func (m *Model) bodyHeight() int {
+	if m.width < 2 || m.height < 3 {
+		return m.height
+	}
+	h := m.height - 2 // border
+	if h >= 2 {
+		h--
+	} // footer
+	return h
+}
+
+func (m *Model) clamp() {
+	limit := max(0, len(strings.Split(content(), "\n"))-m.bodyHeight())
+	m.offset = min(max(0, m.offset), limit)
+}
+
+// Scroll moves by lines, stopping at either end of the content.
+func (m *Model) Scroll(lines int) { m.offset += lines; m.clamp() }
+
+// Reset returns the help screen to the beginning.
+func (m *Model) Reset() { m.offset = 0 }
+
+// View renders a clipped body and a fixed footer within the terminal dimensions.
+func (m *Model) View() string {
+	if m.width == 0 || m.height == 0 {
+		return ""
+	}
+	lines := strings.Split(content(), "\n")
+	end := min(len(lines), m.offset+m.bodyHeight())
+	body := append([]string(nil), lines[m.offset:end]...)
+	innerWidth := m.width
+	framed := m.width >= 2 && m.height >= 3
+	if framed {
+		innerWidth -= 2
+	}
+	for i := range body {
+		body[i] = ansi.Truncate(body[i], innerWidth, "")
+	}
+	if framed && m.height-2 >= 2 {
+		body = append(body, ansi.Truncate("↑/↓ j/k: scroll  ?/esc/q/ctrl+c: close", innerWidth, ""))
+	}
+	if !framed {
+		return strings.Join(body, "\n")
+	}
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("62")).Width(innerWidth).Render(strings.Join(body, "\n"))
+}
+
+// Render creates a help view positioned at the top.
+func Render(width, height int, _ lipgloss.Style) string {
+	var m Model
+	m.SetSize(width, height)
+	return m.View()
 }

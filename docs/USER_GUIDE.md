@@ -308,6 +308,10 @@ Export favorites via command palette:
 | `d` | Disconnect |
 | `q` | Quit |
 
+### Help screen
+
+Use `j`/`↓` and `k`/`↑` to scroll the shortcuts. The mouse wheel also scrolls when mouse support is enabled. Press `?`, `Esc`, `q`, or `Ctrl+C` to close help. Reopening help starts at the top.
+
 ### Navigation (Vim-style)
 
 | Key | Action |
