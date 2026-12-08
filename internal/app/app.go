@@ -60,6 +60,7 @@ type App struct {
 	// Connection dialog
 	showConnectionDialog bool
 	connectionDialog     *components.ConnectionDialog
+	initialConnection    *models.ConnectionConfig
 	isConnecting         bool      // True when connection attempt is in progress
 	connectingStart      time.Time // When connection attempt started
 	connectingConfig     models.ConnectionConfig
@@ -325,12 +326,22 @@ func New(cfg *config.Config) *App {
 	return app
 }
 
+// SetInitialConnection starts a connection when the application launches.
+func (a *App) SetInitialConnection(config models.ConnectionConfig) { a.initialConnection = &config }
+
 // Init implements tea.Model
 func (a *App) Init() tea.Cmd {
 	// Load connection history if available
 	if a.connectionHistory != nil {
 		history := a.connectionHistory.GetRecent(10) // Show up to 10 recent connections
 		a.connectionDialog.SetHistoryEntries(history)
+	}
+
+	if a.initialConnection != nil {
+		a.showConnectionDialog = true
+		config := *a.initialConnection
+		a.initialConnection = nil
+		return tea.Batch(a.connectionDialog.Init(), func() tea.Msg { return messages.ConnectionStartMsg{Config: config} })
 	}
 
 	// If no active connection, automatically show connection dialog on startup
@@ -3084,6 +3095,12 @@ func (a *App) handleConnectionDialogMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd)
 		return a, nil
 	}
 
+	if zone.Get(components.ZoneConnectionString).InBounds(msg) {
+		a.connectionDialog.EnterConnectionStringMode()
+		return a, nil
+	}
+	a.connectionDialog.ExitConnectionStringMode()
+
 	// Check if click is on search box
 	if zone.Get(components.ZoneSearchBox).InBounds(msg) {
 		a.connectionDialog.EnterSearchMode()
@@ -3219,6 +3236,27 @@ func (a *App) formatStatusBar(left, right string) string {
 
 // handleConnectionDialog handles key events when connection dialog is visible
 func (a *App) handleConnectionDialog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if a.connectionDialog.ConnectionStringMode {
+		switch msg.String() {
+		case "esc":
+			a.connectionDialog.ExitConnectionStringMode()
+			return a, nil
+		case "ctrl+r":
+			a.connectionDialog.ToggleConnectionStringVisibility()
+			return a, nil
+		case "enter":
+			config, err := connection.ParseConnectionString(a.connectionDialog.ConnectionString())
+			if err != nil {
+				a.ShowError("Invalid Connection String", err.Error())
+				return a, nil
+			}
+			return a.performConnection(config)
+		default:
+			var cmd tea.Cmd
+			a.connectionDialog, cmd = a.connectionDialog.Update(msg)
+			return a, cmd
+		}
+	}
 	// Handle search mode
 	if a.connectionDialog.SearchMode {
 		switch msg.String() {
@@ -3283,6 +3321,15 @@ func (a *App) handleConnectionDialog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			a.connectionDialog.PrevInput()
 		}
 		return a, nil
+
+	case "u":
+		if !a.connectionDialog.ManualMode {
+			a.connectionDialog.EnterConnectionStringMode()
+			return a, nil
+		}
+		var cmd tea.Cmd
+		a.connectionDialog, cmd = a.connectionDialog.Update(msg)
+		return a, cmd
 
 	case "m":
 		// Only handle 'm' key in discovery mode, not in manual mode (to allow typing 'm')

@@ -10,9 +10,25 @@ import (
 	zone "github.com/lrstanley/bubblezone"
 	"github.com/pgplex/pgtui/internal/app"
 	"github.com/pgplex/pgtui/internal/config"
+	"github.com/pgplex/pgtui/internal/db/connection"
+	"github.com/pgplex/pgtui/internal/models"
 )
 
 func main() {
+	if len(os.Args) > 2 {
+		fmt.Fprintln(os.Stderr, "Usage: pgtui [connection-string]")
+		os.Exit(2)
+	}
+	var initialConfig *models.ConnectionConfig
+	if len(os.Args) == 2 {
+		parsed, err := connection.ParseConnectionString(os.Args[1])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		initialConfig = &parsed
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		log.Printf("Warning: Could not load config: %v (using defaults)\n", err)
@@ -27,6 +43,9 @@ func main() {
 	_ = ctx // Context will be used in later tasks for discovery
 
 	app := app.New(cfg)
+	if initialConfig != nil {
+		app.SetInitialConnection(*initialConfig)
+	}
 
 	opts := []tea.ProgramOption{tea.WithAltScreen()}
 	if cfg.UI.MouseEnabled {

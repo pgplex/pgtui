@@ -15,14 +15,16 @@ import (
 
 // ConnectionDialog represents a connection dialog
 type ConnectionDialog struct {
-	Width               int
-	Height              int
-	Theme               theme.Theme
-	DiscoveredInstances []models.DiscoveredInstance
-	HistoryEntries      []models.ConnectionHistoryEntry
-	ManualMode          bool
-	SelectedIndex       int
-	InHistorySection    bool // true = selecting in history, false = selecting in discovered
+	Width                 int
+	Height                int
+	Theme                 theme.Theme
+	DiscoveredInstances   []models.DiscoveredInstance
+	HistoryEntries        []models.ConnectionHistoryEntry
+	ManualMode            bool
+	ConnectionStringMode  bool
+	connectionStringInput textinput.Model
+	SelectedIndex         int
+	InHistorySection      bool // true = selecting in history, false = selecting in discovered
 
 	// Search
 	SearchMode  bool // true = user is typing in search box
@@ -47,6 +49,7 @@ const (
 	ZoneHistoryPrefix    = "conn-history-"
 	ZoneDiscoveredPrefix = "conn-discovered-"
 	ZoneSearchBox        = "conn-search"
+	ZoneConnectionString = "conn-connection-string"
 	ZoneManualField      = "conn-manual-field-"
 )
 
@@ -113,13 +116,21 @@ func NewConnectionDialog(th theme.Theme) *ConnectionDialog {
 	searchInput.CharLimit = 100
 	searchInput.Width = 50 // Initial width, will be adjusted dynamically
 
+	connectionStringInput := textinput.New()
+	connectionStringInput.Placeholder = "postgres://user:password@host:5432/database"
+	connectionStringInput.EchoMode = textinput.EchoPassword
+	connectionStringInput.EchoCharacter = '•'
+	connectionStringInput.CharLimit = 0
+	connectionStringInput.Width = 50
+
 	return &ConnectionDialog{
-		inputs:           inputs,
-		focusIndex:       0,
-		cursorMode:       cursor.CursorBlink,
-		Theme:            th,
-		searchInput:      searchInput,
-		InHistorySection: true, // Start in history section
+		connectionStringInput: connectionStringInput,
+		inputs:                inputs,
+		focusIndex:            0,
+		cursorMode:            cursor.CursorBlink,
+		Theme:                 th,
+		searchInput:           searchInput,
+		InHistorySection:      true, // Start in history section
 	}
 }
 
@@ -135,6 +146,11 @@ func (c *ConnectionDialog) Update(msg tea.Msg) (*ConnectionDialog, tea.Cmd) {
 	// Handle search mode
 	if c.SearchMode {
 		c.searchInput, cmd = c.searchInput.Update(msg)
+		return c, cmd
+	}
+
+	if c.ConnectionStringMode {
+		c.connectionStringInput, cmd = c.connectionStringInput.Update(msg)
 		return c, cmd
 	}
 
@@ -321,13 +337,22 @@ func (c *ConnectionDialog) renderDiscoveryMode(contentWidth int) string {
 
 	sections = append(sections, "")
 
+	sections = append(sections, historyHeaderStyle.Render("Connection string"))
+	if contentWidth > 4 {
+		c.connectionStringInput.Width = contentWidth - 4
+	}
+	sections = append(sections, zone.Mark(ZoneConnectionString, c.connectionStringInput.View()))
+	sections = append(sections, "")
+
 	// Instructions (keep under 68 chars)
 	helpStyle := lipgloss.NewStyle().
 		Foreground(lipgloss.Color("#6c7086"))
 	if c.SearchMode {
 		sections = append(sections, helpStyle.Render("Type to search │ Enter: Apply │ Esc: Clear & Exit"))
+	} else if c.ConnectionStringMode {
+		sections = append(sections, helpStyle.Render("Enter: Connect │ Ctrl+R: Show/Hide │ Esc: Back"))
 	} else {
-		sections = append(sections, helpStyle.Render("↑↓: Navigate │ /: Search │ m: Manual │ Enter: Connect"))
+		sections = append(sections, helpStyle.Render("↑↓: Navigate │ /: Search │ u: URL │ m: Manual │ Enter: Connect"))
 	}
 
 	return strings.Join(sections, "\n")
@@ -622,3 +647,29 @@ func mustParseInt(s string, defaultVal int) int {
 	}
 	return result
 }
+
+// EnterConnectionStringMode focuses the URI input in the connection panel.
+func (c *ConnectionDialog) EnterConnectionStringMode() {
+	c.ExitSearchMode(false)
+	if c.ManualMode {
+		c.ToggleMode()
+	}
+	c.ConnectionStringMode = true
+	c.connectionStringInput.Focus()
+}
+
+func (c *ConnectionDialog) ExitConnectionStringMode() {
+	c.ConnectionStringMode = false
+	c.connectionStringInput.Blur()
+	c.connectionStringInput.EchoMode = textinput.EchoPassword
+}
+
+func (c *ConnectionDialog) ToggleConnectionStringVisibility() {
+	if c.connectionStringInput.EchoMode == textinput.EchoPassword {
+		c.connectionStringInput.EchoMode = textinput.EchoNormal
+	} else {
+		c.connectionStringInput.EchoMode = textinput.EchoPassword
+	}
+}
+
+func (c *ConnectionDialog) ConnectionString() string { return c.connectionStringInput.Value() }

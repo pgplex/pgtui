@@ -157,6 +157,9 @@ func (p *Pool) Execute(ctx context.Context, sql string, args ...interface{}) (in
 
 // buildConnectionString creates a PostgreSQL connection string
 func buildConnectionString(config models.ConnectionConfig) string {
+	if config.ConnectionString != "" {
+		return config.ConnectionString
+	}
 	sslMode := config.SSLMode
 	if sslMode == "" {
 		sslMode = "prefer"

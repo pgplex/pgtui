@@ -128,7 +128,10 @@ make build
 2. **Connect to a database**
    - Press `c` to open the connection dialog
    - Select a discovered instance or enter connection details manually
+   - Press `u` to paste a PostgreSQL connection string; press `Ctrl+R` to show or hide it
    - Press `Enter` to connect
+
+   You can also start with a connection string: `pgtui 'postgres://user:password@host:5432/database?sslmode=require'`
 
 3. **Navigate your data**
    - Use `hjkl` or arrow keys to move around
