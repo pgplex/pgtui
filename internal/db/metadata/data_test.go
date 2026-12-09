@@ -31,7 +31,11 @@ func TestQuotedTableIdentifiers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Execute(ctx, `DROP SCHEMA "Case""Schema" CASCADE`)
+	defer func() {
+		if _, err := pool.Execute(ctx, `DROP SCHEMA "Case""Schema" CASCADE`); err != nil {
+			t.Errorf("drop test schema: %v", err)
+		}
+	}()
 	_, err = pool.Execute(ctx, `CREATE TABLE "Case""Schema"."Flux""Member" ("Sort""Name" text); INSERT INTO "Case""Schema"."Flux""Member" VALUES ('zeta'), ('Alpha'), ('100%_ok'); CREATE TABLE "Case""Schema".ordinary (name text); INSERT INTO "Case""Schema".ordinary VALUES ('hello')`)
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +88,11 @@ func TestQuotedTableIdentifiers(t *testing.T) {
 		if _, err := pool.Execute(ctx, `CREATE TABLE public."FluxMember" (id integer); INSERT INTO public."FluxMember" VALUES (7)`); err != nil {
 			t.Fatal(err)
 		}
-		defer pool.Execute(ctx, `DROP TABLE public."FluxMember"`)
+		defer func() {
+			if _, err := pool.Execute(ctx, `DROP TABLE public."FluxMember"`); err != nil {
+				t.Errorf("drop test table: %v", err)
+			}
+		}()
 		tables, err := ListTables(ctx, pool, "public")
 		if err != nil {
 			t.Fatal(err)
