@@ -73,7 +73,7 @@ func ListTables(ctx context.Context, pool *connection.Pool, schema string) ([]Ta
 		SELECT
 			schemaname as schema,
 			tablename as name,
-			pg_catalog.pg_size_pretty(pg_catalog.pg_total_relation_size(schemaname||'.'||tablename)) as size
+			pg_catalog.pg_size_pretty(pg_catalog.pg_total_relation_size(pg_catalog.format('%I.%I', schemaname, tablename))) as size
 		FROM pg_catalog.pg_tables
 		WHERE schemaname = $1
 		ORDER BY tablename;
@@ -129,7 +129,7 @@ func GetTableRowCount(ctx context.Context, pool *connection.Pool, schema, table 
 	query := `
 		SELECT reltuples::bigint as estimate
 		FROM pg_class
-		WHERE oid = ($1 || '.' || $2)::regclass;
+		WHERE oid = pg_catalog.to_regclass(pg_catalog.format('%I.%I', $1::text, $2::text));
 	`
 
 	row, err := pool.QueryRow(ctx, query, schema, table)

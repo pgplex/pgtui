@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/pgplex/pgtui/internal/db/connection"
 )
 
@@ -26,7 +27,8 @@ type SortOptions struct {
 // QueryTableData fetches paginated table data with optional sorting
 func QueryTableData(ctx context.Context, pool *connection.Pool, schema, table string, offset, limit int, sort *SortOptions) (*TableData, error) {
 	// Get exact row count - uses Index-Only Scan for tables with PK/index
-	countQuery := fmt.Sprintf("SELECT COUNT(*) as count FROM %s.%s", schema, table)
+	relation := pgx.Identifier{schema, table}.Sanitize()
+	countQuery := fmt.Sprintf("SELECT COUNT(*) as count FROM %s", relation)
 	countRow, err := pool.QueryRow(ctx, countQuery)
 	if err != nil {
 		countRow = map[string]interface{}{"count": int64(0)}
@@ -38,14 +40,14 @@ func QueryTableData(ctx context.Context, pool *connection.Pool, schema, table st
 	}
 
 	// Build query with optional ORDER BY
-	query := fmt.Sprintf("SELECT * FROM %s.%s", schema, table)
+	query := fmt.Sprintf("SELECT * FROM %s", relation)
 
 	if sort != nil && sort.Column != "" {
 		nullsClause := "NULLS LAST"
 		if sort.NullsFirst {
 			nullsClause = "NULLS FIRST"
 		}
-		query += fmt.Sprintf(" ORDER BY \"%s\" %s %s", sort.Column, sort.Direction, nullsClause)
+		query += fmt.Sprintf(" ORDER BY %s %s %s", pgx.Identifier{sort.Column}.Sanitize(), sort.Direction, nullsClause)
 	}
 
 	query += fmt.Sprintf(" LIMIT %d OFFSET %d", limit, offset)
@@ -122,18 +124,18 @@ func SearchTableData(ctx context.Context, pool *connection.Pool, schema, table s
 	// Build WHERE clause with ILIKE for all columns
 	// Using ::text to cast all columns to text for comparison
 	var conditions []string
-	escapedKeyword := strings.ReplaceAll(keyword, "'", "''")
+	escapedKeyword := strings.ReplaceAll(keyword, "\\", "\\\\")
 	escapedKeyword = strings.ReplaceAll(escapedKeyword, "%", "\\%")
 	escapedKeyword = strings.ReplaceAll(escapedKeyword, "_", "\\_")
 
 	for _, col := range columns {
-		conditions = append(conditions, fmt.Sprintf("\"%s\"::text ILIKE '%%%s%%'", col, escapedKeyword))
+		conditions = append(conditions, fmt.Sprintf("%s::text ILIKE $1", pgx.Identifier{col}.Sanitize()))
 	}
 
 	whereClause := strings.Join(conditions, " OR ")
-	query := fmt.Sprintf("SELECT * FROM %s.%s WHERE %s LIMIT %d", schema, table, whereClause, limit)
+	query := fmt.Sprintf("SELECT * FROM %s WHERE %s LIMIT %d", pgx.Identifier{schema, table}.Sanitize(), whereClause, limit)
 
-	result, err := pool.QueryWithColumns(ctx, query)
+	result, err := pool.QueryWithColumns(ctx, query, "%"+escapedKeyword+"%")
 	if err != nil {
 		return nil, fmt.Errorf("search query failed: %w", err)
 	}
