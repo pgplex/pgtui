@@ -47,6 +47,7 @@ type pendingPassword struct {
 
 // App is the main application model
 type App struct {
+	helpView   help.Model
 	state      models.AppState
 	config     *config.Config
 	theme      theme.Theme
@@ -364,6 +365,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case tea.MouseMsg:
+		if a.state.ViewMode == models.HelpMode && !a.showError && !a.showConnectionDialog && !a.showPasswordDialog && !a.showCommandPalette && !a.showFilterBuilder && !a.showJSONBViewer && !a.showFavorites && !a.showSearch {
+			switch msg.Button {
+			case tea.MouseButtonWheelDown:
+				a.helpView.Scroll(1)
+			case tea.MouseButtonWheelUp:
+				a.helpView.Scroll(-1)
+			}
+			return a, nil
+		}
 		return a.handleMouseEvent(msg)
 
 	case spinner.TickMsg:
@@ -850,6 +860,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a.handleSearchInput(msg)
 		}
 
+		if a.state.ViewMode == models.HelpMode {
+			switch msg.String() {
+			case "?", "esc", "q", "ctrl+c":
+				a.state.ViewMode = models.NormalMode
+			case "j", "down":
+				a.helpView.Scroll(1)
+			case "k", "up":
+				a.helpView.Scroll(-1)
+			}
+			return a, nil
+		}
+
 		// Handle TreeView search mode - route keys to TreeView
 		// This must come before global key handlers to capture typing during search
 		// and to allow Esc to clear filter in SearchFilterActive mode
@@ -1045,19 +1067,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.showFavorites = true
 			return a, nil
 		case "q", "ctrl+c":
-			// Don't quit if in help mode, exit help instead
-			if a.state.ViewMode == models.HelpMode {
-				a.state.ViewMode = models.NormalMode
-				return a, nil
-			}
 			return a, tea.Quit
 		case "?":
-			// Toggle help
-			if a.state.ViewMode == models.HelpMode {
-				a.state.ViewMode = models.NormalMode
-			} else {
-				a.state.ViewMode = models.HelpMode
-			}
+			a.state.ViewMode = models.HelpMode
+			a.helpView.Reset()
 		case "esc":
 			// Cancel executing query first
 			if a.resultTabs.HasPendingQuery() && a.executeCancelFn != nil {
@@ -1065,10 +1078,6 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				a.executeCancelFn = nil
 				a.resultTabs.CancelPendingQuery()
 				return a, nil
-			}
-			// Exit help mode
-			if a.state.ViewMode == models.HelpMode {
-				a.state.ViewMode = models.NormalMode
 			}
 		case "c":
 			// Open connection dialog and trigger discovery
@@ -1875,6 +1884,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		a.state.Width = msg.Width
 		a.state.Height = msg.Height
+		a.helpView.SetSize(msg.Width, msg.Height)
 		a.updatePanelDimensions()
 
 	default:
@@ -2082,7 +2092,7 @@ func (a *App) View() string {
 
 	// If in help mode, show help overlay
 	if a.state.ViewMode == models.HelpMode {
-		return help.Render(a.state.Width, a.state.Height, lipgloss.NewStyle())
+		return a.helpView.View()
 	}
 
 	// Wrap normal view with zone.Scan for mouse support
