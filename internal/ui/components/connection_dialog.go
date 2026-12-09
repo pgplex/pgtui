@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	zone "github.com/lrstanley/bubblezone"
 	"github.com/pgplex/pgtui/internal/models"
 	"github.com/pgplex/pgtui/internal/ui/theme"
@@ -15,14 +16,18 @@ import (
 
 // ConnectionDialog represents a connection dialog
 type ConnectionDialog struct {
-	Width               int
-	Height              int
-	Theme               theme.Theme
-	DiscoveredInstances []models.DiscoveredInstance
-	HistoryEntries      []models.ConnectionHistoryEntry
-	ManualMode          bool
-	SelectedIndex       int
-	InHistorySection    bool // true = selecting in history, false = selecting in discovered
+	Width                 int
+	Height                int
+	Theme                 theme.Theme
+	DiscoveredInstances   []models.DiscoveredInstance
+	HistoryEntries        []models.ConnectionHistoryEntry
+	ManualMode            bool
+	ConnectionStringMode  bool
+	RememberURIPassword   bool
+	discoveryPending      bool
+	connectionStringInput textinput.Model
+	SelectedIndex         int
+	InHistorySection      bool // true = selecting in history, false = selecting in discovered
 
 	// Search
 	SearchMode  bool // true = user is typing in search box
@@ -47,6 +52,7 @@ const (
 	ZoneHistoryPrefix    = "conn-history-"
 	ZoneDiscoveredPrefix = "conn-discovered-"
 	ZoneSearchBox        = "conn-search"
+	ZoneConnectionString = "conn-connection-string"
 	ZoneManualField      = "conn-manual-field-"
 )
 
@@ -113,13 +119,21 @@ func NewConnectionDialog(th theme.Theme) *ConnectionDialog {
 	searchInput.CharLimit = 100
 	searchInput.Width = 50 // Initial width, will be adjusted dynamically
 
+	connectionStringInput := textinput.New()
+	connectionStringInput.Placeholder = "postgres://user:password@host:5432/database"
+	connectionStringInput.EchoMode = textinput.EchoPassword
+	connectionStringInput.EchoCharacter = '•'
+	connectionStringInput.CharLimit = 0
+	connectionStringInput.Width = 50
+
 	return &ConnectionDialog{
-		inputs:           inputs,
-		focusIndex:       0,
-		cursorMode:       cursor.CursorBlink,
-		Theme:            th,
-		searchInput:      searchInput,
-		InHistorySection: true, // Start in history section
+		connectionStringInput: connectionStringInput,
+		inputs:                inputs,
+		focusIndex:            0,
+		cursorMode:            cursor.CursorBlink,
+		Theme:                 th,
+		searchInput:           searchInput,
+		InHistorySection:      true, // Start in history section
 	}
 }
 
@@ -135,6 +149,11 @@ func (c *ConnectionDialog) Update(msg tea.Msg) (*ConnectionDialog, tea.Cmd) {
 	// Handle search mode
 	if c.SearchMode {
 		c.searchInput, cmd = c.searchInput.Update(msg)
+		return c, cmd
+	}
+
+	if c.ConnectionStringMode {
+		c.connectionStringInput, cmd = c.connectionStringInput.Update(msg)
 		return c, cmd
 	}
 
@@ -171,7 +190,7 @@ func (c *ConnectionDialog) View() string {
 	if c.ManualMode {
 		content = c.renderManualMode(contentWidth)
 	} else {
-		content = c.renderDiscoveryMode(contentWidth)
+		content = c.renderDiscoveryMode(contentWidth, c.Height-containerStyle.GetVerticalFrameSize())
 	}
 
 	return lipgloss.Place(
@@ -179,158 +198,131 @@ func (c *ConnectionDialog) View() string {
 		c.Height,
 		lipgloss.Center,
 		lipgloss.Center,
-		containerStyle.Render(content),
+		containerStyle.MaxHeight(c.Height).MaxWidth(c.Width).Render(content),
 	)
 }
 
-func (c *ConnectionDialog) renderDiscoveryMode(contentWidth int) string {
-	var sections []string
+func (c *ConnectionDialog) renderDiscoveryMode(width, height int) string {
+	header := lipgloss.NewStyle().Foreground(lipgloss.Color("#a6adc8")).Bold(true)
+	muted := lipgloss.NewStyle().Foreground(lipgloss.Color("#6c7086"))
+	title := lipgloss.NewStyle().Foreground(lipgloss.Color("#cba6f7")).Bold(true)
+	section := func(s string) string { return header.Render(ansi.Truncate(s, width, "")) }
 
-	// Title
-	titleStyle := lipgloss.NewStyle().
-		Bold(true).
-		Foreground(lipgloss.Color("#cba6f7"))
-	sections = append(sections, titleStyle.Render("🔌 Open Connection"))
-	sections = append(sections, "")
-
-	// Search box - calculate width using GetHorizontalFrameSize
-	searchBoxStyle := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("#89b4fa")).
-		Padding(0, 1)
-
-	// Set search input width based on available content width
-	searchInputWidth := contentWidth - searchBoxStyle.GetHorizontalFrameSize() - 4 // 4 for emoji + margins
-	if searchInputWidth > 0 && searchInputWidth != c.searchInput.Width {
-		c.searchInput.Width = searchInputWidth
-	}
-
-	// Wrap search box with zone for click detection
-	searchBox := searchBoxStyle.Render("🔍 " + c.searchInput.View())
-	sections = append(sections, zone.Mark(ZoneSearchBox, searchBox))
-	sections = append(sections, "")
-
-	// History section header
-	historyHeaderStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#a6adc8")).
-		Bold(true)
-	sections = append(sections, historyHeaderStyle.Render("Recent Connections"))
-
-	// History entries (filtered by search)
-	filteredHistory := c.GetFilteredHistory()
-	if len(filteredHistory) == 0 {
-		emptyStyle := lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#6c7086")).
-			Italic(true).
-			PaddingLeft(2)
-		if c.searchInput.Value() != "" {
-			sections = append(sections, emptyStyle.Render("No matches"))
-		} else {
-			sections = append(sections, emptyStyle.Render("No history yet"))
-		}
-	} else {
-		historyCount := 0
-		for i, entry := range filteredHistory {
-			if historyCount >= 5 {
-				break // Limit to 5 history items
-			}
-
-			itemStyle := lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#cdd6f4")).
-				PaddingLeft(2).
-				Width(contentWidth) // Full width for better click area
-
-			// Check if this item is selected and we're in history section
-			if c.InHistorySection && i == c.SelectedIndex {
-				itemStyle = itemStyle.
-					Foreground(lipgloss.Color("#1e1e2e")).
-					Background(lipgloss.Color("#a6e3a1")).
-					Bold(true).
-					PaddingLeft(1)
-			}
-
-			// Format: name (local)
-			metaStyle := lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#6c7086"))
-			line := fmt.Sprintf("%s  %s",
-				entry.Name,
-				metaStyle.Render("(local)"),
-			)
-			// Wrap with zone for click detection
-			zoneID := fmt.Sprintf("%s%d", ZoneHistoryPrefix, i)
-			sections = append(sections, zone.Mark(zoneID, itemStyle.Render(line)))
-			historyCount++
-		}
-	}
-
-	sections = append(sections, "")
-
-	// Discovered section header
-	discoveredHeaderStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#a6adc8")).
-		Bold(true)
-	sections = append(sections, discoveredHeaderStyle.Render("Discovered"))
-
-	// Discovered instances (filtered by search)
-	filteredDiscovered := c.GetFilteredDiscovered()
-	if len(filteredDiscovered) == 0 {
-		emptyStyle := lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#6c7086")).
-			Italic(true).
-			PaddingLeft(2)
-		if c.searchInput.Value() != "" {
-			sections = append(sections, emptyStyle.Render("No matches"))
-		} else if len(c.DiscoveredInstances) == 0 {
-			sections = append(sections, emptyStyle.Render("Searching..."))
-		} else {
-			sections = append(sections, emptyStyle.Render("No matches"))
-		}
-	} else {
-		discoveredCount := 0
-		for i, instance := range filteredDiscovered {
-			if discoveredCount >= 3 {
-				break // Limit to 3 discovered items
-			}
-
-			itemStyle := lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#cdd6f4")).
-				PaddingLeft(2).
-				Width(contentWidth) // Full width for better click area
-
-			// Check if this item is selected and we're in discovered section
-			if !c.InHistorySection && i == c.SelectedIndex {
-				itemStyle = itemStyle.
-					Foreground(lipgloss.Color("#1e1e2e")).
-					Background(lipgloss.Color("#a6e3a1")).
-					Bold(true).
-					PaddingLeft(1)
-			}
-
-			sourceStyle := lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#6c7086"))
-			line := fmt.Sprintf("%s  %s",
-				instance.DisplayTarget(),
-				sourceStyle.Render(fmt.Sprintf("(%s)", instance.Source.String())),
-			)
-			// Wrap with zone for click detection
-			zoneID := fmt.Sprintf("%s%d", ZoneDiscoveredPrefix, i)
-			sections = append(sections, zone.Mark(zoneID, itemStyle.Render(line)))
-			discoveredCount++
-		}
-	}
-
-	sections = append(sections, "")
-
-	// Instructions (keep under 68 chars)
-	helpStyle := lipgloss.NewStyle().
-		Foreground(lipgloss.Color("#6c7086"))
+	c.connectionStringInput.Width = max(1, width-2)
+	uri := zone.Mark(ZoneConnectionString, c.connectionStringInput.View())
+	help := "↑↓ Move │ / Search │ u URL │ m Manual │ Enter: Connect"
 	if c.SearchMode {
-		sections = append(sections, helpStyle.Render("Type to search │ Enter: Apply │ Esc: Clear & Exit"))
-	} else {
-		sections = append(sections, helpStyle.Render("↑↓: Navigate │ /: Search │ m: Manual │ Enter: Connect"))
+		help = "Type to search │ Enter: Apply │ Esc: Clear & Exit"
+	}
+	if c.ConnectionStringMode {
+		help = "Enter: Connect │ Ctrl+R: Show/Hide │ Esc: Back"
+	}
+	footer := muted.Render(ansi.Truncate(help, width, ""))
+	save := ""
+	if c.ConnectionStringMode {
+		choice := "No"
+		if c.RememberURIPassword {
+			choice = "Yes"
+		}
+		save = muted.Render(ansi.Truncate("Tab: Save password after connecting ["+choice+"]", width, ""))
+	}
+	if height < 12 {
+		if !c.ConnectionStringMode {
+			footer = muted.Render(ansi.Truncate("u URL │ m Manual │ Enlarge terminal to see lists", width, ""))
+		}
+		rows := []string{section("Connection string"), uri, footer}
+		if save != "" {
+			rows = append(rows, save)
+		}
+		if height < len(rows) {
+			rows = rows[len(rows)-max(1, height):]
+		}
+		return strings.Join(rows, "\n")
 	}
 
-	return strings.Join(sections, "\n")
+	searchStyle := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("#89b4fa")).Padding(0, 1)
+	c.searchInput.Width = max(1, width-searchStyle.GetHorizontalFrameSize()-4)
+	search := zone.Mark(ZoneSearchBox, searchStyle.Render("🔍 "+c.searchInput.View()))
+	rows := []string{title.Render(ansi.Truncate("🔌 Open Connection", width, "")), search, section("Recent Connections")}
+
+	item := func(value string, selected bool) string {
+		style := lipgloss.NewStyle().Foreground(lipgloss.Color("#cdd6f4")).PaddingLeft(1).Width(width)
+		if selected {
+			style = style.Foreground(lipgloss.Color("#1e1e2e")).Background(lipgloss.Color("#a6e3a1")).Bold(true)
+		}
+		return style.Render(ansi.Truncate(value, max(0, width-1), "…"))
+	}
+	history, discovered := c.GetFilteredHistory(), c.GetFilteredDiscovered()
+	hs, he, ds, de := c.VisibleConnectionRanges()
+	if len(history) == 0 {
+		label := "No history yet"
+		if c.searchInput.Value() != "" {
+			label = "No matches"
+		}
+		rows = append(rows, muted.Render(ansi.Truncate(label, width, "")))
+	}
+	for i := hs; i < he; i++ {
+		rows = append(rows, zone.Mark(fmt.Sprintf("%s%d", ZoneHistoryPrefix, i),
+			item(history[i].Name+"  (local)", c.InHistorySection && c.SelectedIndex == i)))
+	}
+
+	rows = append(rows, section("Discovered"))
+	if len(discovered) == 0 {
+		label := "No instances found"
+		if c.searchInput.Value() != "" {
+			label = "No matches"
+		} else if c.discoveryPending {
+			label = "Searching..."
+		}
+		rows = append(rows, muted.Render(ansi.Truncate(label, width, "")))
+	}
+	for i := ds; i < de; i++ {
+		instance := discovered[i]
+		label := fmt.Sprintf("%s  (%s)", instance.DisplayTarget(), instance.Source)
+		rows = append(rows, zone.Mark(fmt.Sprintf("%s%d", ZoneDiscoveredPrefix, i),
+			item(label, !c.InHistorySection && c.SelectedIndex == i)))
+	}
+
+	rows = append(rows, section("Connection string"), uri, footer)
+	if save != "" {
+		rows = append(rows, save)
+	}
+	return strings.Join(rows, "\n")
+}
+
+// VisibleConnectionRanges returns the exclusive list ranges rendered for keyboard and mouse navigation.
+func (c *ConnectionDialog) VisibleConnectionRanges() (hs, he, ds, de int) {
+	// Border and padding use 4 rows. Title, framed search, section headers, URI and
+	// footer use 9 more. Reserve one row for the optional save-password toggle.
+	contentHeight := c.Height - 4
+	if contentHeight < 12 {
+		return 0, 0, 0, 0
+	}
+	rows := contentHeight - 9
+	if c.ConnectionStringMode {
+		rows--
+	}
+	hn, dn := len(c.GetFilteredHistory()), len(c.GetFilteredDiscovered())
+	hrows := min(max(1, hn), (rows+1)/2)
+	drows := min(max(1, dn), rows-hrows)
+	hrows = min(max(1, hn), rows-drows)
+
+	if c.InHistorySection {
+		hs = max(0, c.SelectedIndex-hrows+1)
+	} else {
+		ds = max(0, c.SelectedIndex-drows+1)
+	}
+	return hs, min(hn, hs+hrows), ds, min(dn, ds+drows)
+}
+
+// SelectionVisible reports whether Enter can act on the currently displayed row.
+func (c *ConnectionDialog) SelectionVisible() bool {
+	hs, he, ds, de := c.VisibleConnectionRanges()
+	if c.InHistorySection {
+		return c.SelectedIndex >= hs && c.SelectedIndex < he
+	}
+	return c.SelectedIndex >= ds && c.SelectedIndex < de
 }
 
 func (c *ConnectionDialog) renderManualMode(contentWidth int) string {
@@ -408,17 +400,16 @@ func (c *ConnectionDialog) MoveSelection(delta int) {
 	listSize := 0
 	if c.InHistorySection {
 		listSize = len(c.GetFilteredHistory())
-		if listSize > 5 {
-			listSize = 5 // Limit to 5 displayed history items
-		}
 	} else {
 		listSize = len(c.GetFilteredDiscovered())
-		if listSize > 3 {
-			listSize = 3 // Limit to 3 displayed discovered items
-		}
 	}
 
 	if listSize == 0 {
+		if c.InHistorySection && delta > 0 && len(c.GetFilteredDiscovered()) > 0 {
+			c.InHistorySection = false
+		} else if !c.InHistorySection && delta < 0 && len(c.GetFilteredHistory()) > 0 {
+			c.InHistorySection = true
+		}
 		c.SelectedIndex = 0
 		return
 	}
@@ -432,10 +423,7 @@ func (c *ConnectionDialog) MoveSelection(delta int) {
 		} else {
 			// At top of discovered, move back to history (bottom)
 			c.InHistorySection = true
-			historySize := len(c.HistoryEntries)
-			if historySize > 5 {
-				historySize = 5
-			}
+			historySize := len(c.GetFilteredHistory())
 			if historySize > 0 {
 				c.SelectedIndex = historySize - 1
 			} else {
@@ -599,8 +587,12 @@ func (c *ConnectionDialog) GetManualConfig() (models.ConnectionConfig, error) {
 	}, nil
 }
 
+// StartDiscovery marks the discovery list as loading.
+func (c *ConnectionDialog) StartDiscovery() { c.discoveryPending = true }
+
 // SetDiscoveredInstances updates the list of discovered instances
 func (c *ConnectionDialog) SetDiscoveredInstances(instances []models.DiscoveredInstance) {
+	c.discoveryPending = false
 	c.DiscoveredInstances = instances
 	if !c.InHistorySection && c.SelectedIndex >= len(instances) {
 		c.SelectedIndex = 0
@@ -622,3 +614,31 @@ func mustParseInt(s string, defaultVal int) int {
 	}
 	return result
 }
+
+// EnterConnectionStringMode focuses the URI input in the connection panel.
+func (c *ConnectionDialog) EnterConnectionStringMode() {
+	c.ExitSearchMode(false)
+	if c.ManualMode {
+		c.ToggleMode()
+	}
+	c.ConnectionStringMode = true
+	c.connectionStringInput.Focus()
+}
+
+func (c *ConnectionDialog) ExitConnectionStringMode() {
+	c.ConnectionStringMode = false
+	c.RememberURIPassword = false
+	c.connectionStringInput.SetValue("")
+	c.connectionStringInput.Blur()
+	c.connectionStringInput.EchoMode = textinput.EchoPassword
+}
+
+func (c *ConnectionDialog) ToggleConnectionStringVisibility() {
+	if c.connectionStringInput.EchoMode == textinput.EchoPassword {
+		c.connectionStringInput.EchoMode = textinput.EchoNormal
+	} else {
+		c.connectionStringInput.EchoMode = textinput.EchoPassword
+	}
+}
+
+func (c *ConnectionDialog) ConnectionString() string { return c.connectionStringInput.Value() }

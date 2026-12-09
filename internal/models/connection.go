@@ -11,13 +11,17 @@ import (
 
 // ConnectionConfig represents a PostgreSQL connection configuration
 type ConnectionConfig struct {
-	Name     string `yaml:"name"`
-	Host     string `yaml:"host"`
-	Port     int    `yaml:"port"`
-	Database string `yaml:"database"`
-	User     string `yaml:"user"`
-	Password string `yaml:"password"`
-	SSLMode  string `yaml:"ssl_mode"`
+	ConnectionString    string `yaml:"-"`
+	AllowStoredPassword bool   `yaml:"-"`
+	PasswordProvided    bool   `yaml:"-"` // Explicitly supplied, not inherited from pgx defaults.
+	PasswordFromStore   bool   `yaml:"-"` // URI credential subject to the saved transport policy.
+	Name                string `yaml:"name"`
+	Host                string `yaml:"host"`
+	Port                int    `yaml:"port"`
+	Database            string `yaml:"database"`
+	User                string `yaml:"user"`
+	Password            string `yaml:"-"`
+	SSLMode             string `yaml:"ssl_mode"`
 }
 
 // UsesUnixSocket returns true when the host represents a Unix socket directory.

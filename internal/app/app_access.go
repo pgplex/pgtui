@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"log"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -37,11 +36,6 @@ func (a *App) SetTreeSelected(node *models.TreeNode) {
 	a.state.TreeSelected = node
 }
 
-// SetActiveConnection updates the active connection
-func (a *App) SetActiveConnection(conn *models.Connection) {
-	a.state.ActiveConnection = conn
-}
-
 // =============================================================================
 // ComponentAccess implementation
 // =============================================================================
@@ -66,114 +60,9 @@ func (a *App) GetResultTabs() *components.ResultTabs {
 	return a.resultTabs
 }
 
-// GetConnectionDialog returns the connection dialog component
-func (a *App) GetConnectionDialog() *components.ConnectionDialog {
-	return a.connectionDialog
-}
-
 // GetConnectionManager returns the connection manager
 func (a *App) GetConnectionManager() *connection.Manager {
 	return a.connectionManager
-}
-
-// =============================================================================
-// ConnectionAccess implementation
-// =============================================================================
-
-// IsConnecting returns whether a connection attempt is in progress
-func (a *App) IsConnecting() bool {
-	return a.isConnecting
-}
-
-// SetConnecting updates the connecting state
-func (a *App) SetConnecting(v bool) {
-	a.isConnecting = v
-}
-
-// GetConnectingConfig returns the config being connected to
-func (a *App) GetConnectingConfig() models.ConnectionConfig {
-	return a.connectingConfig
-}
-
-// SetConnectingConfig updates the connecting config
-func (a *App) SetConnectingConfig(config models.ConnectionConfig) {
-	a.connectingConfig = config
-}
-
-// SetConnectingStart sets when connection attempt started
-func (a *App) SetConnectingStart(t time.Time) {
-	a.connectingStart = t
-}
-
-// SetShowConnectionDialog shows/hides the connection dialog
-func (a *App) SetShowConnectionDialog(show bool) {
-	a.showConnectionDialog = show
-}
-
-// SetShowPasswordDialog shows/hides the password dialog
-func (a *App) SetShowPasswordDialog(show bool) {
-	a.showPasswordDialog = show
-}
-
-// GetPendingConnectionInfo returns pending connection entry
-func (a *App) GetPendingConnectionInfo() *models.ConnectionHistoryEntry {
-	return a.pendingConnectionInfo
-}
-
-// SetPendingConnectionInfo sets pending connection entry
-func (a *App) SetPendingConnectionInfo(entry *models.ConnectionHistoryEntry) {
-	a.pendingConnectionInfo = entry
-}
-
-// ConnectAsync initiates an async connection
-func (a *App) ConnectAsync(config models.ConnectionConfig) tea.Cmd {
-	return func() tea.Msg {
-		connID, err := a.connectionManager.Connect(context.Background(), config)
-		return messages.ConnectionResultMsg{
-			Config: config,
-			ConnID: connID,
-			Err:    err,
-		}
-	}
-}
-
-// TriggerDiscovery starts instance discovery
-func (a *App) TriggerDiscovery() tea.Cmd {
-	return func() tea.Msg {
-		ctx := context.Background()
-		instances := a.discoverer.DiscoverAll(ctx)
-		return messages.DiscoveryCompleteMsg{Instances: instances}
-	}
-}
-
-// SavePassword saves password after successful connection
-func (a *App) SavePassword(host string, port int, database, user, password string) error {
-	if a.connectionHistory != nil && password != "" {
-		return a.connectionHistory.SavePassword(host, port, database, user, password)
-	}
-	return nil
-}
-
-// AddToConnectionHistory saves connection to history and reloads dialog
-func (a *App) AddToConnectionHistory(config models.ConnectionConfig) {
-	if a.connectionHistory != nil {
-		result, err := a.connectionHistory.Add(config)
-		if err != nil {
-			log.Printf("Warning: Failed to save connection to history: %v", err)
-		} else {
-			if result != nil && result.PasswordSaveError != nil {
-				log.Printf("Warning: Failed to save password: %v", result.PasswordSaveError)
-			}
-			// Reload history in dialog
-			history := a.connectionHistory.GetRecent(10)
-			a.connectionDialog.SetHistoryEntries(history)
-		}
-	}
-}
-
-// ClearPendingPasswordSave clears the pending password save
-func (a *App) ClearPendingPasswordSave() {
-	a.pendingPasswordSave = nil
 }
 
 // =============================================================================

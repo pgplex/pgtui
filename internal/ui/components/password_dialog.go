@@ -20,7 +20,8 @@ const (
 
 // PasswordSubmitMsg is sent when password is submitted
 type PasswordSubmitMsg struct {
-	Password string
+	Password         string
+	RememberPassword bool
 }
 
 // PasswordCancelMsg is sent when password dialog is cancelled
@@ -28,11 +29,13 @@ type PasswordCancelMsg struct{}
 
 // PasswordDialog represents a password input dialog
 type PasswordDialog struct {
-	Title       string
-	Description string
-	Width       int
-	Height      int
-	Theme       theme.Theme
+	Title             string
+	Description       string
+	Width             int
+	Height            int
+	Theme             theme.Theme
+	AllowSavePassword bool
+	rememberPassword  bool
 
 	input    textinput.Model
 	host     string
@@ -73,7 +76,8 @@ func (p *PasswordDialog) SetConnectionInfo(host string, port int, database, user
 	p.Title = "Password Required"
 	// Description will be built in View() with proper formatting
 	p.Description = ""
-	p.input.SetValue("")
+	p.ClearPassword()
+	p.AllowSavePassword = false
 	p.input.Focus()
 }
 
@@ -90,9 +94,12 @@ func (p *PasswordDialog) Update(msg tea.Msg) (*PasswordDialog, tea.Cmd) {
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "enter":
-			return p, func() tea.Msg {
-				return PasswordSubmitMsg{Password: p.input.Value()}
+			return p, p.submission()
+		case "tab":
+			if p.AllowSavePassword {
+				p.rememberPassword = !p.rememberPassword
 			}
+			return p, nil
 		case "esc":
 			return p, func() tea.Msg {
 				return PasswordCancelMsg{}
@@ -156,6 +163,14 @@ func (p *PasswordDialog) View() string {
 	lines = append(lines, lineStyle.Render(" "+p.input.View()))
 	lines = append(lines, "")
 
+	if p.AllowSavePassword {
+		choice := "No"
+		if p.rememberPassword {
+			choice = "Yes"
+		}
+		lines[len(lines)-1] = lineStyle.Render(hintStyle.Render("Tab: Save password after connecting [" + choice + "]"))
+	}
+
 	// Footer with buttons (centered)
 	submitBtn := zone.Mark(ZonePasswordSubmit, "[Enter] Submit")
 	cancelBtn := zone.Mark(ZonePasswordCancel, "[Esc] Cancel")
@@ -181,9 +196,7 @@ func (p *PasswordDialog) HandleMouseClick(msg tea.MouseMsg) (handled bool, cmd t
 	}
 
 	if zone.Get(ZonePasswordSubmit).InBounds(msg) {
-		return true, func() tea.Msg {
-			return PasswordSubmitMsg{Password: p.input.Value()}
-		}
+		return true, p.submission()
 	}
 
 	if zone.Get(ZonePasswordCancel).InBounds(msg) {
@@ -193,6 +206,17 @@ func (p *PasswordDialog) HandleMouseClick(msg tea.MouseMsg) (handled bool, cmd t
 	}
 
 	return false, nil
+}
+
+func (p *PasswordDialog) submission() tea.Cmd {
+	msg := PasswordSubmitMsg{Password: p.input.Value(), RememberPassword: p.AllowSavePassword && p.rememberPassword}
+	return func() tea.Msg { return msg }
+}
+
+// ClearPassword discards the entered password and opt-in.
+func (p *PasswordDialog) ClearPassword() {
+	p.input.SetValue("")
+	p.rememberPassword = false
 }
 
 // GetPassword returns the entered password
