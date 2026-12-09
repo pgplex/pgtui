@@ -2,7 +2,6 @@ package delegates
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -314,7 +313,7 @@ func (d *TreeDelegate) findSchemaName(node *models.TreeNode) string {
 	current := node.Parent
 	for current != nil {
 		if current.Type == models.TreeNodeTypeSchema {
-			return strings.Split(current.Label, " ")[0]
+			return current.Label
 		}
 		current = current.Parent
 	}

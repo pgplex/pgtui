@@ -1609,7 +1609,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			current := msg.Node.Parent
 			for current != nil {
 				if current.Type == models.TreeNodeTypeSchema {
-					schemaName = strings.Split(current.Label, " ")[0]
+					schemaName = current.Label
 					break
 				}
 				current = current.Parent
@@ -3371,7 +3371,7 @@ func (a *App) getTableCommands() []models.Command {
 			parent := node.Parent
 			for parent != nil {
 				if parent.Type == models.TreeNodeTypeSchema {
-					schemaName = strings.Split(parent.Label, " ")[0]
+					schemaName = parent.Label
 					break
 				}
 				parent = parent.Parent
