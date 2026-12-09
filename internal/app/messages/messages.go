@@ -21,14 +21,9 @@ type ErrorMsg struct {
 
 // ConnectionStartMsg starts an async connection
 type ConnectionStartMsg struct {
-	Config models.ConnectionConfig
-}
-
-// ConnectionResultMsg is sent when connection attempt completes
-type ConnectionResultMsg struct {
-	Config models.ConnectionConfig
-	ConnID string
-	Err    error
+	Config              models.ConnectionConfig
+	RememberPassword    bool
+	PromptOnAuthFailure bool
 }
 
 // LoadTreeMsg requests loading the navigation tree

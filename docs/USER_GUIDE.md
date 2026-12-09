@@ -43,6 +43,14 @@ On startup, pgtui shows a connection dialog with:
 
 Use `↑/↓` to navigate, `Enter` to connect.
 
+### PostgreSQL URIs
+
+Press `u` to paste a PostgreSQL URI into the connection dialog. The input is masked and cleared when you submit or leave the field. Press `Ctrl+R` to toggle visibility, `Tab` to opt in to saving the password for a single destination, or `Esc` to cancel a pending connection.
+
+A password supplied in a URI is used for that connection unless you opt in to saving it through the system credential store. Connection history keeps the basic endpoint and SSL mode, not the original URI or other advanced options.
+
+From an interactive terminal, pass a URI without a password as a positional argument. If a tool generates a complete URI containing a password, pipe it to `pgtui --uri-stdin`. pgtui reads the first line and uses the terminal for the interactive UI.
+
 ### Manual Connection
 
 Press `m` to switch to manual mode and enter:

@@ -37,13 +37,6 @@ import (
 )
 
 // pendingPassword holds password info to save after successful connection
-type pendingPassword struct {
-	Host     string
-	Port     int
-	Database string
-	User     string
-	Password string
-}
 
 // App is the main application model
 type App struct {
@@ -64,6 +57,9 @@ type App struct {
 	isConnecting         bool      // True when connection attempt is in progress
 	connectingStart      time.Time // When connection attempt started
 	connectingConfig     models.ConnectionConfig
+	connectionAttempt    uint64
+	cancelConnection     context.CancelFunc
+	startupFallback      bool
 
 	// Error overlay
 	showError    bool
@@ -116,10 +112,9 @@ type App struct {
 	connectionHistory *connection_history.Manager
 
 	// Password dialog for missing passwords
-	showPasswordDialog    bool
-	passwordDialog        *components.PasswordDialog
-	pendingConnectionInfo *models.ConnectionHistoryEntry
-	pendingPasswordSave   *pendingPassword // Password to save after successful connection
+	showPasswordDialog bool
+	passwordDialog     *components.PasswordDialog
+	pendingConnection  *models.ConnectionConfig
 
 	// Search input
 	showSearch  bool
@@ -316,7 +311,6 @@ func New(cfg *config.Config) *App {
 
 	// Initialize delegates for message handling
 	app.delegates = []delegates.Delegate{
-		delegates.NewConnectionDelegate(),
 		delegates.NewTreeDelegate(),
 		delegates.NewDataDelegate(),
 		delegates.NewQueryDelegate(),
@@ -341,7 +335,8 @@ func (a *App) Init() tea.Cmd {
 		a.showConnectionDialog = true
 		config := *a.initialConnection
 		a.initialConnection = nil
-		return tea.Batch(a.connectionDialog.Init(), func() tea.Msg { return messages.ConnectionStartMsg{Config: config} })
+		a.startupFallback = true
+		return tea.Batch(a.connectionDialog.Init(), a.openURI(config, false))
 	}
 
 	// If no active connection, automatically show connection dialog on startup
@@ -602,35 +597,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case components.PasswordSubmitMsg:
-		// User submitted password from password dialog
-		a.showPasswordDialog = false
-		if a.pendingConnectionInfo != nil {
-			// Create connection config with the entered password
-			config := a.pendingConnectionInfo.ToConnectionConfig()
-			config.Password = msg.Password
-
-			// Store password info to save after successful connection
-			// This avoids: 1) saving wrong passwords, 2) double keychain prompts
-			a.pendingPasswordSave = &pendingPassword{
-				Host:     config.Host,
-				Port:     config.Port,
-				Database: config.Database,
-				User:     config.User,
-				Password: msg.Password,
-			}
-
-			a.pendingConnectionInfo = nil
-			return a.performConnection(config)
-		}
-		return a, nil
-
+		return a, a.submitConnectionPassword(msg)
 	case components.PasswordCancelMsg:
-		// User cancelled password dialog
+		a.pendingConnection = nil
+		a.passwordDialog.ClearPassword()
 		a.showPasswordDialog = false
-		a.pendingConnectionInfo = nil
-		// Re-show connection dialog
 		a.showConnectionDialog = true
-		return a, nil
+		return a, a.discoverStartupFallback()
 
 	case components.CloseCommandPaletteMsg:
 		a.showCommandPalette = false
@@ -1480,68 +1453,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case messages.ConnectionStartMsg:
-		// Start async connection
-		a.isConnecting = true
-		a.connectingStart = time.Now()
-		a.connectingConfig = msg.Config
-		return a, tea.Batch(a.connectAsync(msg.Config), a.executeSpinner.Tick)
-
-	case messages.ConnectionResultMsg:
-		// Ignore result if user already cancelled
-		if !a.isConnecting {
-			return a, nil
-		}
-		a.isConnecting = false
-		if msg.Err != nil {
-			// Connection failed - clear pending password (don't save wrong password)
-			a.pendingPasswordSave = nil
-			a.ShowError("Connection Failed", fmt.Sprintf("Could not connect to %s\n\nError: %v",
-				msg.Config.DisplayTarget(), msg.Err))
-			return a, nil
-		}
-
-		// Connection succeeded - save manually entered password to keyring
-		if a.pendingPasswordSave != nil && a.connectionHistory != nil {
-			p := a.pendingPasswordSave
-			if err := a.connectionHistory.SavePassword(p.Host, p.Port, p.Database, p.User, p.Password); err != nil {
-				log.Printf("Warning: Failed to save password: %v", err)
-			}
-			a.pendingPasswordSave = nil
-		}
-
-		// Update active connection in state
-		conn, err := a.connectionManager.GetActive()
-		if err == nil && conn != nil {
-			a.state.ActiveConnection = &models.Connection{
-				ID:          msg.ConnID,
-				Config:      msg.Config,
-				Connected:   conn.Connected,
-				ConnectedAt: conn.ConnectedAt,
-				LastPing:    conn.LastPing,
-				Error:       conn.Error,
-			}
-		}
-
-		// Save to connection history (ignore errors)
-		if a.connectionHistory != nil {
-			result, err := a.connectionHistory.Add(msg.Config)
-			if err != nil {
-				log.Printf("Warning: Failed to save connection to history: %v", err)
-			} else {
-				if result != nil && result.PasswordSaveError != nil {
-					log.Printf("Warning: Failed to save password: %v", result.PasswordSaveError)
-				}
-				// Reload history in dialog
-				history := a.connectionHistory.GetRecent(10)
-				a.connectionDialog.SetHistoryEntries(history)
-			}
-		}
-
-		// Trigger tree loading
-		a.showConnectionDialog = false
-		return a, func() tea.Msg {
-			return messages.LoadTreeMsg{}
-		}
+		return a, a.startConnection(msg)
+	case connectionAttemptResult:
+		return a, a.finishConnection(msg)
 
 	case messages.LoadTreeMsg:
 		a.treeView.IsLoading = true
@@ -2767,20 +2681,22 @@ func isPrintableInput(key string) bool {
 // handleMouseEvent processes mouse events for scrolling and clicking using bubblezone
 func (a *App) handleMouseEvent(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// Handle connection dialog mouse events
-	if a.showConnectionDialog {
-		return a.handleConnectionDialogMouse(msg)
-	}
-
-	// Route mouse events to overlays first
 	if a.showError {
 		handled, cmd := a.errorOverlay.HandleMouseClick(msg)
 		if handled {
-			if cmd != nil {
-				return a, cmd
-			}
+			return a, cmd
 		}
-		// Block other mouse events when error overlay is showing
 		return a, nil
+	}
+	if a.showPasswordDialog {
+		_, cmd := a.passwordDialog.HandleMouseClick(msg)
+		return a, cmd
+	}
+	if a.showConnectionDialog {
+		if a.isConnecting {
+			return a, nil
+		}
+		return a.handleConnectionDialogMouse(msg)
 	}
 
 	if a.showCommandPalette {
@@ -3107,9 +3023,9 @@ func (a *App) handleConnectionDialogMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd)
 		return a, nil
 	}
 
-	// Check history items (up to 5)
+	historyStart, historyEnd, discoveredStart, discoveredEnd := a.connectionDialog.VisibleConnectionRanges()
 	filteredHistory := a.connectionDialog.GetFilteredHistory()
-	for i := 0; i < 5 && i < len(filteredHistory); i++ {
+	for i := historyStart; i < historyEnd; i++ {
 		zoneID := fmt.Sprintf("%s%d", components.ZoneHistoryPrefix, i)
 		if zone.Get(zoneID).InBounds(msg) {
 			wasAlreadySelected := a.connectionDialog.InHistorySection && a.connectionDialog.SelectedIndex == i
@@ -3125,9 +3041,8 @@ func (a *App) handleConnectionDialogMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd)
 		}
 	}
 
-	// Check discovered items (up to 3)
 	filteredDiscovered := a.connectionDialog.GetFilteredDiscovered()
-	for i := 0; i < 3 && i < len(filteredDiscovered); i++ {
+	for i := discoveredStart; i < discoveredEnd; i++ {
 		zoneID := fmt.Sprintf("%s%d", components.ZoneDiscoveredPrefix, i)
 		if zone.Get(zoneID).InBounds(msg) {
 			wasAlreadySelected := !a.connectionDialog.InHistorySection && a.connectionDialog.SelectedIndex == i
@@ -3157,12 +3072,7 @@ func (a *App) connectToHistoryEntry(entry models.ConnectionHistoryEntry) (tea.Mo
 
 		// If password is missing, show password dialog
 		if result.PasswordMissing {
-			entryCopy := entry
-			a.pendingConnectionInfo = &entryCopy
-			a.passwordDialog.SetConnectionInfo(entry.Host, entry.Port, entry.Database, entry.User)
-			a.showPasswordDialog = true
-			a.showConnectionDialog = false
-			return a, a.passwordDialog.Init()
+			return a, a.promptForConnectionPassword(config)
 		}
 	} else {
 		config = entry.ToConnectionConfig()
@@ -3174,28 +3084,6 @@ func (a *App) connectToHistoryEntry(entry models.ConnectionHistoryEntry) (tea.Mo
 // connectToDiscoveredInstance connects using a discovered instance
 func (a *App) connectToDiscoveredInstance(instance models.DiscoveredInstance) (tea.Model, tea.Cmd) {
 	return a.performConnection(discovery.BuildConnectionConfig(instance))
-}
-
-// performConnection starts an async connection attempt
-func (a *App) performConnection(config models.ConnectionConfig) (tea.Model, tea.Cmd) {
-	return a, func() tea.Msg {
-		return messages.ConnectionStartMsg{Config: config}
-	}
-}
-
-// connectAsync performs the actual connection in a goroutine
-func (a *App) connectAsync(config models.ConnectionConfig) tea.Cmd {
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-
-		connID, err := a.connectionManager.Connect(ctx, config)
-		return messages.ConnectionResultMsg{
-			Config: config,
-			ConnID: connID,
-			Err:    err,
-		}
-	}
 }
 
 // handleTabClick handles clicking on result tabs
@@ -3236,6 +3124,15 @@ func (a *App) formatStatusBar(left, right string) string {
 
 // handleConnectionDialog handles key events when connection dialog is visible
 func (a *App) handleConnectionDialog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if a.isConnecting {
+		if msg.String() == "esc" {
+			a.endConnectionAttempt()
+			a.connectionDialog.ExitConnectionStringMode()
+			return a, a.discoverStartupFallback()
+		}
+		return a, nil
+	}
+
 	if a.connectionDialog.ConnectionStringMode {
 		switch msg.String() {
 		case "esc":
@@ -3244,13 +3141,18 @@ func (a *App) handleConnectionDialog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "ctrl+r":
 			a.connectionDialog.ToggleConnectionStringVisibility()
 			return a, nil
+		case "tab":
+			a.connectionDialog.RememberURIPassword = !a.connectionDialog.RememberURIPassword
+			return a, nil
 		case "enter":
 			config, err := connection.ParseConnectionString(a.connectionDialog.ConnectionString())
+			remember := a.connectionDialog.RememberURIPassword
+			a.connectionDialog.ExitConnectionStringMode()
 			if err != nil {
 				a.ShowError("Invalid Connection String", err.Error())
 				return a, nil
 			}
-			return a.performConnection(config)
+			return a, a.openURI(config, remember)
 		default:
 			var cmd tea.Cmd
 			a.connectionDialog, cmd = a.connectionDialog.Update(msg)
@@ -3278,13 +3180,6 @@ func (a *App) handleConnectionDialog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	switch msg.String() {
 	case "esc":
-		// Cancel connection attempt if in progress
-		if a.isConnecting {
-			a.isConnecting = false
-			// Connection will complete in background but result will be ignored
-			// since isConnecting is false
-			return a, nil
-		}
 		a.showConnectionDialog = false
 		return a, nil
 
@@ -3616,8 +3511,8 @@ func (a *App) renderConnectionDialog() string {
 	}
 
 	// Center the dialog
-	dialogWidth := 60
-	dialogHeight := 20
+	dialogWidth := min(60, a.state.Width)
+	dialogHeight := min(24, a.state.Height)
 
 	a.connectionDialog.Width = dialogWidth
 	a.connectionDialog.Height = dialogHeight
@@ -3731,6 +3626,7 @@ func (a *App) renderPasswordDialog() string {
 
 // triggerDiscovery runs discovery in the background and returns a command
 func (a *App) triggerDiscovery() tea.Cmd {
+	a.connectionDialog.StartDiscovery()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

@@ -128,10 +128,13 @@ make build
 2. **Connect to a database**
    - Press `c` to open the connection dialog
    - Select a discovered instance or enter connection details manually
-   - Press `u` to paste a PostgreSQL connection string; press `Ctrl+R` to show or hide it
+   - Press `u` to paste a PostgreSQL URI. It is masked by default. Press `Ctrl+R` to show or hide it, or `Tab` to opt in to saving its password.
    - Press `Enter` to connect
 
-   You can also start with a connection string: `pgtui 'postgres://user:password@host:5432/database?sslmode=require'`
+   You can also start with a passwordless URI: `pgtui 'postgres://user@host:5432/database?sslmode=verify-full'`.
+   pgtui can reuse a saved password for the same endpoint or prompt if the server requires one.
+   Pass a secret-bearing URI through standard input instead: `your-uri-generator | pgtui --uri-stdin`.
+   This opens the TUI on the terminal without putting the password in process arguments.
 
 3. **Navigate your data**
    - Use `hjkl` or arrow keys to move around

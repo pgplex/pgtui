@@ -34,45 +34,31 @@ func NewManager() *Manager {
 	}
 }
 
-// Connect establishes a new connection
-func (m *Manager) Connect(ctx context.Context, config models.ConnectionConfig) (string, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	id := generateConnectionID(config)
-
-	// Close existing connection if present
-	if existing, ok := m.connections[id]; ok {
-		if existing.Pool != nil {
-			existing.Pool.Close()
-		}
-	}
-
+// Prepare opens a pool without changing the active connection.
+func Prepare(ctx context.Context, config models.ConnectionConfig) (*Connection, error) {
 	pool, err := NewPool(ctx, config)
 	if err != nil {
-		conn := &Connection{
-			ID:        id,
-			Config:    config,
-			Connected: false,
-			Error:     err,
-		}
-		m.connections[id] = conn
-		return id, err
+		return nil, err
 	}
+	config.Password = ""
+	config.ConnectionString = ""
+	return &Connection{
+		ID: generateConnectionID(config), Config: config, Pool: pool, Connected: true,
+		ConnectedAt: time.Now(), LastPing: time.Now(),
+	}, nil
+}
 
-	conn := &Connection{
-		ID:          id,
-		Config:      config,
-		Pool:        pool,
-		Connected:   true,
-		ConnectedAt: time.Now(),
-		LastPing:    time.Now(),
+// Activate publishes an accepted attempt and returns any replaced pool to close.
+func (m *Manager) Activate(conn *Connection) *Pool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	existing := m.connections[conn.ID]
+	m.connections[conn.ID] = conn
+	m.active = conn.ID
+	if existing != nil {
+		return existing.Pool
 	}
-
-	m.connections[id] = conn
-	m.active = id
-
-	return id, nil
+	return nil
 }
 
 // Disconnect closes a connection

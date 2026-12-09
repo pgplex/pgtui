@@ -2,6 +2,7 @@ package connection
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -11,8 +12,7 @@ import (
 
 // Pool wraps pgxpool with our configuration
 type Pool struct {
-	pool   *pgxpool.Pool
-	config models.ConnectionConfig
+	pool *pgxpool.Pool
 }
 
 // NewPool creates a new connection pool
@@ -21,7 +21,16 @@ func NewPool(ctx context.Context, config models.ConnectionConfig) (*Pool, error)
 
 	poolConfig, err := pgxpool.ParseConfig(connString)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse connection config: %w", err)
+		return nil, errors.New("invalid connection configuration")
+	}
+
+	if config.Password != "" {
+		c := poolConfig.ConnConfig
+		if config.AllowStoredPassword && (c.Host != config.Host || int(c.Port) != config.Port ||
+			c.User != config.User || c.Database != config.Database || !singlePasswordEndpoint(c.Host, c.Port, c.Fallbacks)) {
+			return nil, errors.New("connection settings changed")
+		}
+		c.Password = config.Password
 	}
 
 	// Configure pool settings
@@ -43,8 +52,7 @@ func NewPool(ctx context.Context, config models.ConnectionConfig) (*Pool, error)
 	}
 
 	return &Pool{
-		pool:   pool,
-		config: config,
+		pool: pool,
 	}, nil
 }
 
@@ -173,10 +181,6 @@ func buildConnectionString(config models.ConnectionConfig) string {
 		config.Database,
 		sslMode,
 	)
-
-	if config.Password != "" {
-		connStr += fmt.Sprintf(" password=%s", config.Password)
-	}
 
 	return connStr
 }

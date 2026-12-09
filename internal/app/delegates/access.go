@@ -1,7 +1,6 @@
 package delegates
 
 import (
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/pgplex/pgtui/internal/db/connection"
@@ -18,9 +17,6 @@ type AppAccess interface {
 
 	// Component access
 	ComponentAccess
-
-	// Connection operations
-	ConnectionAccess
 
 	// Data loading operations
 	DataAccess
@@ -42,9 +38,6 @@ type StateAccess interface {
 
 	// SetTreeSelected updates the selected tree node
 	SetTreeSelected(node *models.TreeNode)
-
-	// SetActiveConnection updates the active connection
-	SetActiveConnection(conn *models.Connection)
 }
 
 // ComponentAccess provides access to UI components
@@ -62,55 +55,8 @@ type ComponentAccess interface {
 	GetResultTabs() *components.ResultTabs
 
 	// Connection dialog
-	GetConnectionDialog() *components.ConnectionDialog
-
 	// Connection manager
 	GetConnectionManager() *connection.Manager
-}
-
-// ConnectionAccess provides connection-related operations
-type ConnectionAccess interface {
-	// IsConnecting returns whether a connection attempt is in progress
-	IsConnecting() bool
-
-	// SetConnecting updates the connecting state
-	SetConnecting(v bool)
-
-	// GetConnectingConfig returns the config being connected to
-	GetConnectingConfig() models.ConnectionConfig
-
-	// SetConnectingConfig updates the connecting config
-	SetConnectingConfig(config models.ConnectionConfig)
-
-	// SetConnectingStart sets when connection attempt started
-	SetConnectingStart(t time.Time)
-
-	// ShowConnectionDialog shows/hides the connection dialog
-	SetShowConnectionDialog(show bool)
-
-	// ShowPasswordDialog shows/hides the password dialog
-	SetShowPasswordDialog(show bool)
-
-	// GetPendingConnectionInfo returns pending connection entry
-	GetPendingConnectionInfo() *models.ConnectionHistoryEntry
-
-	// SetPendingConnectionInfo sets pending connection entry
-	SetPendingConnectionInfo(entry *models.ConnectionHistoryEntry)
-
-	// ConnectAsync initiates an async connection
-	ConnectAsync(config models.ConnectionConfig) tea.Cmd
-
-	// TriggerDiscovery starts instance discovery
-	TriggerDiscovery() tea.Cmd
-
-	// SavePassword saves password after successful connection
-	SavePassword(host string, port int, database, user, password string) error
-
-	// AddToConnectionHistory saves connection to history and reloads dialog
-	AddToConnectionHistory(config models.ConnectionConfig)
-
-	// ClearPendingPasswordSave clears the pending password save
-	ClearPendingPasswordSave()
 }
 
 // DataAccess provides data loading operations
