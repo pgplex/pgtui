@@ -31,7 +31,7 @@ func startupConnection(args []string, input io.Reader) (*models.ConnectionConfig
 			}
 			config, err = connection.ParseConnectionString(reader.Text())
 		} else {
-			config, err = connection.ParseArgumentConnectionString(args[0])
+			config, err = connection.ParseConnectionString(args[0])
 		}
 		if err != nil {
 			return nil, err

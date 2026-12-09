@@ -33,14 +33,18 @@ func connectionRequest(config models.ConnectionConfig, remember bool) tea.Cmd {
 }
 
 func (a *App) openURI(config models.ConnectionConfig, remember bool) tea.Cmd {
-	prompt := config.Password == ""
-	if prompt && config.AllowStoredPassword && a.connectionHistory != nil {
-		entry := &models.ConnectionHistoryEntry{Host: config.Host, Port: config.Port, Database: config.Database, User: config.User}
-		config.Password = a.connectionHistory.GetConnectionConfigWithPassword(entry).Config.Password
-		remember = false
+	prompt := !config.PasswordProvided
+	if prompt && config.Password == "" && config.AllowStoredPassword && a.connectionHistory != nil {
+		for _, profile := range a.connectionHistory.GetAll() {
+			if connection.CanReuseSavedPassword(config, profile) {
+				config.Password = a.connectionHistory.GetConnectionConfigWithPassword(&profile).Config.Password
+				config.PasswordFromStore = config.Password != ""
+				break
+			}
+		}
 	}
 	return func() tea.Msg {
-		return messages.ConnectionStartMsg{Config: config, RememberPassword: remember && config.AllowStoredPassword, PromptOnAuthFailure: prompt}
+		return messages.ConnectionStartMsg{Config: config, RememberPassword: remember && config.AllowStoredPassword && config.PasswordProvided, PromptOnAuthFailure: prompt}
 	}
 }
 
@@ -48,7 +52,7 @@ func (a *App) startConnection(msg messages.ConnectionStartMsg) tea.Cmd {
 	if a.isConnecting || !a.showConnectionDialog {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	a.connectionAttempt++
 	attempt := a.connectionAttempt
 	a.cancelConnection = cancel
@@ -92,6 +96,7 @@ func (a *App) finishConnection(msg connectionAttemptResult) tea.Cmd {
 		var pgErr *pgconn.PgError
 		if msg.request.PromptOnAuthFailure && errors.As(msg.err, &pgErr) && pgErr.Code == "28P01" {
 			cfg.Password = ""
+			cfg.PasswordFromStore = false
 			return a.promptForConnectionPassword(cfg)
 		}
 		detail := "Check the connection settings and try again."
@@ -151,6 +156,7 @@ func (a *App) submitConnectionPassword(msg components.PasswordSubmitMsg) tea.Cmd
 	cfg := *a.pendingConnection
 	a.pendingConnection = nil
 	cfg.Password = msg.Password
+	cfg.PasswordProvided = true
 	return connectionRequest(cfg, cfg.ConnectionString == "" || (cfg.AllowStoredPassword && msg.RememberPassword))
 }
 

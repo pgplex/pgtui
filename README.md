@@ -131,10 +131,28 @@ make build
    - Press `u` to paste a PostgreSQL URI. It is masked by default. Press `Ctrl+R` to show or hide it, or `Tab` to opt in to saving its password.
    - Press `Enter` to connect
 
-   You can also start with a passwordless URI: `pgtui 'postgres://user@host:5432/database?sslmode=verify-full'`.
-   pgtui can reuse a saved password for the same endpoint or prompt if the server requires one.
-   Pass a secret-bearing URI through standard input instead: `your-uri-generator | pgtui --uri-stdin`.
-   This opens the TUI on the terminal without putting the password in process arguments.
+   **Recommended CLI usage** is a URI without a password:
+
+   ```bash
+   pgtui 'postgres://user@host:5432/database?sslmode=verify-full'
+   ```
+
+   pgtui can reuse a saved password for the same endpoint and transport policy
+   (verified TLS with matching trust roots for TCP, or the same Unix socket).
+   If the server rejects an implicit credential, pgtui prompts for a password.
+
+   **For generated URIs with passwords**, pipe the URI to pgtui so the password
+   stays out of the command line:
+
+   ```bash
+   your-uri-generator | pgtui --uri-stdin
+   ```
+
+   A full URI is still accepted as a positional argument for compatibility, but
+   the password may be visible in the shell history or process arguments.
+   A password supplied in a URI takes precedence over saved credentials and is
+   not saved from the CLI. In the connection dialog, use `Tab` to opt in to
+   saving it after a successful connection.
 
 3. **Navigate your data**
    - Use `hjkl` or arrow keys to move around

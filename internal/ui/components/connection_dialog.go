@@ -227,6 +227,9 @@ func (c *ConnectionDialog) renderDiscoveryMode(width, height int) string {
 		save = muted.Render(ansi.Truncate("Tab: Save password after connecting ["+choice+"]", width, ""))
 	}
 	if height < 12 {
+		if !c.ConnectionStringMode {
+			footer = muted.Render(ansi.Truncate("u URL │ m Manual │ Enlarge terminal to see lists", width, ""))
+		}
 		rows := []string{section("Connection string"), uri, footer}
 		if save != "" {
 			rows = append(rows, save)
@@ -311,6 +314,15 @@ func (c *ConnectionDialog) VisibleConnectionRanges() (hs, he, ds, de int) {
 		ds = max(0, c.SelectedIndex-drows+1)
 	}
 	return hs, min(hn, hs+hrows), ds, min(dn, ds+drows)
+}
+
+// SelectionVisible reports whether Enter can act on the currently displayed row.
+func (c *ConnectionDialog) SelectionVisible() bool {
+	hs, he, ds, de := c.VisibleConnectionRanges()
+	if c.InHistorySection {
+		return c.SelectedIndex >= hs && c.SelectedIndex < he
+	}
+	return c.SelectedIndex >= ds && c.SelectedIndex < de
 }
 
 func (c *ConnectionDialog) renderManualMode(contentWidth int) string {

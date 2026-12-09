@@ -3,6 +3,8 @@ package connection
 import (
 	"strings"
 	"testing"
+
+	"github.com/pgplex/pgtui/internal/models"
 )
 
 func TestParseConnectionStringPreservesOptionsAndCredentials(t *testing.T) {
@@ -43,5 +45,38 @@ func TestURIPasswordScopeRejectsUsingKeyringAcrossHosts(t *testing.T) {
 	cfg, err := ParseConnectionString("postgres://alice@localhost:5432,other.local:5432/db")
 	if err != nil || cfg.AllowStoredPassword {
 		t.Fatal("expected a valid URI without permission to use a saved password across hosts")
+	}
+}
+
+func TestSavedPasswordRequiresMatchingVerifiedProfile(t *testing.T) {
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSSLROOTCERT", "")
+	t.Setenv("PGSSLCERT", "")
+	t.Setenv("PGSSLKEY", "")
+	profile := models.ConnectionHistoryEntry{Host: "localhost", Port: 5432, Database: "db", User: "alice", SSLMode: "verify-full"}
+	for _, tc := range []struct {
+		name string
+		uri  string
+		mode string
+		want bool
+	}{
+		{"verified same profile", "postgres://alice@localhost:5432/db?sslmode=verify-full", "verify-full", true},
+		{"unverified current URI", "postgres://alice@localhost:5432/db?sslmode=require", "verify-full", false},
+		{"plaintext current URI", "postgres://alice@localhost:5432/db?sslmode=disable", "verify-full", false},
+		{"incompatible saved profile", "postgres://alice@localhost:5432/db?sslmode=verify-full", "prefer", false},
+		{"different user", "postgres://bob@localhost:5432/db?sslmode=verify-full", "verify-full", false},
+		{"different port", "postgres://alice@localhost:5433/db?sslmode=verify-full", "verify-full", false},
+		{"different host fallback", "postgres://alice@localhost:5432,other.local:5432/db?sslmode=verify-full", "verify-full", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := ParseConnectionString(tc.uri)
+			if err != nil {
+				t.Fatal(err)
+			}
+			profile.SSLMode = tc.mode
+			if got := CanReuseSavedPassword(cfg, profile); got != tc.want {
+				t.Errorf("reuse = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

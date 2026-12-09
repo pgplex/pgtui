@@ -42,6 +42,8 @@ func Prepare(ctx context.Context, config models.ConnectionConfig) (*Connection, 
 	}
 	config.Password = ""
 	config.ConnectionString = ""
+	config.PasswordProvided = false
+	config.PasswordFromStore = false
 	return &Connection{
 		ID: generateConnectionID(config), Config: config, Pool: pool, Connected: true,
 		ConnectedAt: time.Now(), LastPing: time.Now(),

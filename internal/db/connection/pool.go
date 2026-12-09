@@ -24,8 +24,16 @@ func NewPool(ctx context.Context, config models.ConnectionConfig) (*Pool, error)
 		return nil, errors.New("invalid connection configuration")
 	}
 
-	if config.Password != "" {
-		c := poolConfig.ConnConfig
+	c := poolConfig.ConnConfig
+	if config.PasswordFromStore {
+		saved := config
+		saved.ConnectionString = ""
+		saved.SSLMode = "verify-full"
+		if !matchesSavedTransport(c.Config, saved) {
+			return nil, errors.New("saved password requires a matching connection and transport policy")
+		}
+	}
+	if config.PasswordProvided || config.Password != "" {
 		if config.AllowStoredPassword && (c.Host != config.Host || int(c.Port) != config.Port ||
 			c.User != config.User || c.Database != config.Database || !singlePasswordEndpoint(c.Host, c.Port, c.Fallbacks)) {
 			return nil, errors.New("connection settings changed")

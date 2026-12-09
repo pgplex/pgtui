@@ -1,6 +1,7 @@
 package connection
 
 import (
+	"crypto/tls"
 	"errors"
 	"net/url"
 	"strings"
@@ -15,15 +16,6 @@ var errInvalidURI = errors.New("invalid PostgreSQL connection string")
 
 // ParseConnectionString separates the database password from the options used to connect.
 func ParseConnectionString(value string) (models.ConnectionConfig, error) {
-	return parseConnectionString(value, true)
-}
-
-// ParseArgumentConnectionString accepts only URIs without credentials in argv.
-func ParseArgumentConnectionString(value string) (models.ConnectionConfig, error) {
-	return parseConnectionString(value, false)
-}
-
-func parseConnectionString(value string, allowPassword bool) (models.ConnectionConfig, error) {
 	u, err := url.Parse(strings.TrimSpace(value))
 	if err != nil || u == nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Opaque != "" {
 		return models.ConnectionConfig{}, errInvalidURI
@@ -35,9 +27,6 @@ func parseConnectionString(value string, allowPassword bool) (models.ConnectionC
 	password, hasPassword := u.User.Password()
 	if query.Has("password") {
 		password, hasPassword = query.Get("password"), true
-	}
-	if !allowPassword && (hasPassword || query.Has("sslpassword")) {
-		return models.ConnectionConfig{}, errors.New("use a URI without a password, paste it inside pgtui, or use --uri-stdin")
 	}
 
 	if u.User != nil {
@@ -59,7 +48,7 @@ func parseConnectionString(value string, allowPassword bool) (models.ConnectionC
 	}
 	return models.ConnectionConfig{
 		ConnectionString: sanitized, Host: c.Host, Port: int(c.Port), Database: c.Database, User: c.User,
-		Password: password, SSLMode: query.Get("sslmode"), AllowStoredPassword: !query.Has("service") && singlePasswordEndpoint(c.Host, c.Port, c.Fallbacks),
+		Password: password, PasswordProvided: hasPassword, SSLMode: query.Get("sslmode"), AllowStoredPassword: !query.Has("service") && singlePasswordEndpoint(c.Host, c.Port, c.Fallbacks),
 	}, nil
 }
 
@@ -74,4 +63,42 @@ func singlePasswordEndpoint(host string, port uint16, fallbacks []*pgconn.Fallba
 		}
 	}
 	return true
+}
+
+// CanReuseSavedPassword checks the saved endpoint and its effective trust policy.
+func CanReuseSavedPassword(cfg models.ConnectionConfig, profile models.ConnectionHistoryEntry) bool {
+	if !cfg.AllowStoredPassword || cfg.Host != profile.Host || cfg.Port != profile.Port ||
+		cfg.Database != profile.Database || cfg.User != profile.User {
+		return false
+	}
+	if !cfg.UsesUnixSocket() && profile.SSLMode != "verify-full" {
+		return false
+	}
+	current, err := pgxpool.ParseConfig(cfg.ConnectionString)
+	return err == nil && matchesSavedTransport(current.ConnConfig.Config, profile.ToConnectionConfig())
+}
+
+// TCP reuse requires hostname verification, matching roots, and no fallback.
+func matchesSavedTransport(current pgconn.Config, saved models.ConnectionConfig) bool {
+	if current.Host != saved.Host || int(current.Port) != saved.Port ||
+		current.Database != saved.Database || current.User != saved.User {
+		return false
+	}
+	if saved.UsesUnixSocket() {
+		return singlePasswordEndpoint(current.Host, current.Port, current.Fallbacks)
+	}
+
+	if len(current.Fallbacks) != 0 || !isVerifiedTLS(current.TLSConfig, saved.Host) {
+		return false
+	}
+	profile, err := pgxpool.ParseConfig(buildConnectionString(saved))
+	if err != nil {
+		return false
+	}
+	previousTLS := profile.ConnConfig.TLSConfig
+	return isVerifiedTLS(previousTLS, saved.Host) && current.TLSConfig.RootCAs.Equal(previousTLS.RootCAs)
+}
+
+func isVerifiedTLS(config *tls.Config, host string) bool {
+	return config != nil && !config.InsecureSkipVerify && config.ServerName == host
 }

@@ -94,9 +94,7 @@ func (p *PasswordDialog) Update(msg tea.Msg) (*PasswordDialog, tea.Cmd) {
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "enter":
-			return p, func() tea.Msg {
-				return PasswordSubmitMsg{Password: p.input.Value(), RememberPassword: p.rememberPassword}
-			}
+			return p, p.submission()
 		case "tab":
 			if p.AllowSavePassword {
 				p.rememberPassword = !p.rememberPassword
@@ -198,9 +196,7 @@ func (p *PasswordDialog) HandleMouseClick(msg tea.MouseMsg) (handled bool, cmd t
 	}
 
 	if zone.Get(ZonePasswordSubmit).InBounds(msg) {
-		return true, func() tea.Msg {
-			return PasswordSubmitMsg{Password: p.input.Value(), RememberPassword: p.rememberPassword}
-		}
+		return true, p.submission()
 	}
 
 	if zone.Get(ZonePasswordCancel).InBounds(msg) {
@@ -210,6 +206,11 @@ func (p *PasswordDialog) HandleMouseClick(msg tea.MouseMsg) (handled bool, cmd t
 	}
 
 	return false, nil
+}
+
+func (p *PasswordDialog) submission() tea.Cmd {
+	msg := PasswordSubmitMsg{Password: p.input.Value(), RememberPassword: p.AllowSavePassword && p.rememberPassword}
+	return func() tea.Msg { return msg }
 }
 
 // ClearPassword discards the entered password and opt-in.

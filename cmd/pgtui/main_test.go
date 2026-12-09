@@ -15,11 +15,11 @@ func TestURIStartupCredentialSources(t *testing.T) {
 		check func(*models.ConnectionConfig, error) bool
 	}{
 		{"passwordless URI", []string{"postgres://alice@localhost:5432/db"}, "", func(c *models.ConnectionConfig, e error) bool { return e == nil && c != nil && c.Host == "localhost" }},
-		{"no argv password", []string{"postgres://alice:example@localhost:5432/db"}, "", func(_ *models.ConnectionConfig, e error) bool {
-			return e != nil && !strings.Contains(e.Error(), "example")
+		{"URI with password in argv", []string{"postgres://alice:example@localhost:5432/db"}, "", func(c *models.ConnectionConfig, e error) bool {
+			return e == nil && c != nil && c.Password == "example" && !strings.Contains(c.ConnectionString, "example")
 		}},
-		{"no argv password parameter", []string{"postgres://alice@localhost:5432/db?password=example"}, "", func(_ *models.ConnectionConfig, e error) bool {
-			return e != nil && !strings.Contains(e.Error(), "example")
+		{"URI with password parameter in argv", []string{"postgres://alice@localhost:5432/db?password=example"}, "", func(c *models.ConnectionConfig, e error) bool {
+			return e == nil && c != nil && c.Password == "example" && !strings.Contains(c.ConnectionString, "example")
 		}},
 		{"password from stdin", []string{"--uri-stdin"}, "postgres://alice:example@localhost:5432/db\n", func(c *models.ConnectionConfig, e error) bool { return e == nil && c != nil && c.Password == "example" }},
 	} {

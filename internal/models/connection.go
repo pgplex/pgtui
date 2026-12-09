@@ -13,6 +13,8 @@ import (
 type ConnectionConfig struct {
 	ConnectionString    string `yaml:"-"`
 	AllowStoredPassword bool   `yaml:"-"`
+	PasswordProvided    bool   `yaml:"-"` // Explicitly supplied, not inherited from pgx defaults.
+	PasswordFromStore   bool   `yaml:"-"` // URI credential subject to the saved transport policy.
 	Name                string `yaml:"name"`
 	Host                string `yaml:"host"`
 	Port                int    `yaml:"port"`

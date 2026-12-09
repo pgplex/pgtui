@@ -140,12 +140,60 @@ func TestURIPasswordIsOnlyRememberedOnOptIn(t *testing.T) {
 	a := newConnectionTestApp()
 	cfg := models.ConnectionConfig{
 		ConnectionString:    "postgres://alice@localhost:5432/db",
-		AllowStoredPassword: true, Password: "example",
+		AllowStoredPassword: true, Password: "example", PasswordProvided: true,
 	}
 	if req := a.openURI(cfg, false)().(messages.ConnectionStartMsg); req.RememberPassword {
 		t.Fatal("URI password would be saved without opting in")
 	}
 	if req := a.openURI(cfg, true)().(messages.ConnectionStartMsg); !req.RememberPassword {
 		t.Fatal("URI password opt-in was ignored")
+	}
+}
+
+func TestURIPromptsAfterImplicitPasswordIsRejected(t *testing.T) {
+	t.Setenv("PGPASSWORD", "old-example-password")
+	cfg, err := connection.ParseConnectionString("postgres://alice@localhost:5432/db")
+	if err != nil || cfg.Password != "old-example-password" {
+		t.Fatal("expected environment credential in parsed settings")
+	}
+	a := newConnectionTestApp()
+	req := a.openURI(cfg, true)().(messages.ConnectionStartMsg)
+	a.Update(req)
+	a.Update(connectionAttemptResult{
+		attempt: a.connectionAttempt, request: req, err: &pgconn.PgError{Code: "28P01"},
+	})
+	if !a.showPasswordDialog || req.RememberPassword {
+		t.Fatal("implicit password should not be remembered and its rejection should open the prompt")
+	}
+}
+
+func TestConnectionDialogDoesNotSubmitHiddenSelection(t *testing.T) {
+	a := newConnectionTestApp()
+	a.state.Width, a.state.Height = 80, 15
+	a.connectionDialog.Width, a.connectionDialog.Height = 60, 15
+	a.connectionDialog.SetHistoryEntries([]models.ConnectionHistoryEntry{
+		{Name: "offscreen", Host: "localhost", Port: 5432, Database: "db", User: "alice"},
+	})
+	_, cmd := a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd != nil {
+		t.Fatal("pressing Enter submitted a history item that is not visible")
+	}
+	a.state.Height, a.connectionDialog.Height = 24, 24
+	_, cmd = a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("pressing Enter did not submit a visible history item")
+	}
+}
+
+func TestExplicitURIPasswordTakesPrecedenceAndDoesNotTriggerFallback(t *testing.T) {
+	t.Setenv("PGPASSWORD", "implicit-example")
+	cfg, err := connection.ParseConnectionString("postgres://alice:explicit-example@localhost:5432/db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newConnectionTestApp()
+	req := a.openURI(cfg, false)().(messages.ConnectionStartMsg)
+	if req.Config.Password != "explicit-example" || req.PromptOnAuthFailure || req.RememberPassword {
+		t.Fatal("explicit URI password was superseded, prompted, or marked for saving")
 	}
 }

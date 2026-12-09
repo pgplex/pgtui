@@ -3255,6 +3255,10 @@ func (a *App) handleConnectionDialog(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return a.performConnection(config)
 		}
 
+		if !a.connectionDialog.SelectionVisible() {
+			return a, nil
+		}
+
 		if a.connectionDialog.InHistorySection {
 			historyEntry := a.connectionDialog.GetSelectedHistory()
 			if historyEntry == nil {

@@ -49,7 +49,9 @@ Press `u` to paste a PostgreSQL URI into the connection dialog. The input is mas
 
 A password supplied in a URI is used for that connection unless you opt in to saving it through the system credential store. Connection history keeps the basic endpoint and SSL mode, not the original URI or other advanced options.
 
-From an interactive terminal, pass a URI without a password as a positional argument. If a tool generates a complete URI containing a password, pipe it to `pgtui --uri-stdin`. pgtui reads the first line and uses the terminal for the interactive UI.
+From an interactive terminal, prefer a URI without a password as the positional argument. A saved password is only reused automatically for the same endpoint and compatible transport policy. If authentication rejects an implicit credential, pgtui prompts for a password.
+
+If a tool generates a complete URI containing a password, pipe it to `pgtui --uri-stdin`. pgtui reads the first line and uses the terminal for the interactive UI. A complete positional URI is also accepted for compatibility, but a password passed that way may be visible in shell history or process arguments. An explicit URI password takes precedence and is not saved from the CLI.
 
 ### Manual Connection
 
