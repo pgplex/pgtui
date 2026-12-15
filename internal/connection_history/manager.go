@@ -104,15 +104,8 @@ func (m *Manager) Save() error {
 	return nil
 }
 
-// AddResult contains the result of adding a connection
-type AddResult struct {
-	PasswordSaveError error
-}
-
-// Add adds or updates a connection in history
-func (m *Manager) Add(config models.ConnectionConfig) (*AddResult, error) {
-	result := &AddResult{}
-
+// Add adds or updates metadata in history. Credentials are managed separately.
+func (m *Manager) Add(config models.ConnectionConfig) error {
 	// Check if this connection already exists (match by host, port, database, user)
 	for i, entry := range m.history {
 		if entry.Host == config.Host &&
@@ -127,18 +120,7 @@ func (m *Manager) Add(config models.ConnectionConfig) (*AddResult, error) {
 			if config.Name != "" {
 				m.history[i].Name = config.Name
 			}
-			// Note: Don't save password here for existing connections
-			// Password from keyring is already saved; manually entered password
-			// will be saved separately after successful connection
-			return result, m.Save()
-		}
-	}
-
-	// For NEW connections, save password to secure keyring (if provided)
-	if config.Password != "" && m.passwordStore != nil {
-		if err := m.passwordStore.Save(config.Host, config.Port, config.Database, config.User, config.Password); err != nil {
-			// Store the error but don't fail - caller can decide how to handle
-			result.PasswordSaveError = err
+			return m.Save()
 		}
 	}
 
@@ -163,7 +145,7 @@ func (m *Manager) Add(config models.ConnectionConfig) (*AddResult, error) {
 
 	m.history = append(m.history, entry)
 
-	return result, m.Save()
+	return m.Save()
 }
 
 // GetAll returns all connection history entries
