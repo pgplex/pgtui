@@ -1,11 +1,39 @@
 package discovery
 
 import (
+	"errors"
 	"os"
 	"strings"
 
 	"github.com/pgplex/pgtui/internal/models"
+	"github.com/subosito/gotenv"
 )
+
+// LoadDotEnv sets PG* variables from the given .env file.
+// Variables that are already set take precedence. A missing file is not an error.
+func LoadDotEnv(path string) error {
+	env, err := gotenv.Read(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	for key, value := range env {
+		if !strings.HasPrefix(key, "PG") {
+			continue
+		}
+		if _, exists := os.LookupEnv(key); exists {
+			continue
+		}
+		if err := os.Setenv(key, value); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
 
 // ParseEnvironment reads PostgreSQL environment variables
 func ParseEnvironment() *models.DiscoveredInstance {

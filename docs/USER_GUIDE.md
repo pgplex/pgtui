@@ -43,6 +43,22 @@ On startup, pgtui shows a connection dialog with:
 
 Use `↑/↓` to navigate, `Enter` to connect.
 
+### Environment Variables and `.env`
+
+If `PGHOST` is set, the connection is listed under discovered instances. `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` and `PGSSLMODE` are used as well.
+
+The variables can also come from a `.env` file in the directory you run pgtui from:
+
+```bash
+PGHOST=localhost
+PGPORT=5432
+PGDATABASE=mydb
+PGUSER=myuser
+PGPASSWORD=secret
+```
+
+Variables already set in your shell take precedence. Only `PG*` variables are read from the file.
+
 ### Manual Connection
 
 Press `m` to switch to manual mode and enter:
