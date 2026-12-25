@@ -10,6 +10,7 @@ import (
 	zone "github.com/lrstanley/bubblezone"
 	"github.com/pgplex/pgtui/internal/app"
 	"github.com/pgplex/pgtui/internal/config"
+	"github.com/pgplex/pgtui/internal/db/discovery"
 )
 
 func main() {
@@ -17,6 +18,10 @@ func main() {
 	if err != nil {
 		log.Printf("Warning: Could not load config: %v (using defaults)\n", err)
 		cfg = config.GetDefaults()
+	}
+
+	if err := discovery.LoadDotEnv(".env"); err != nil {
+		log.Printf("Warning: Could not load .env: %v\n", err)
 	}
 
 	// Initialize bubblezone for mouse support
