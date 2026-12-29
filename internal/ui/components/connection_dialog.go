@@ -135,6 +135,7 @@ func (c *ConnectionDialog) Update(msg tea.Msg) (*ConnectionDialog, tea.Cmd) {
 	// Handle search mode
 	if c.SearchMode {
 		c.searchInput, cmd = c.searchInput.Update(msg)
+		c.normalizeSelection()
 		return c, cmd
 	}
 
@@ -404,59 +405,69 @@ func (c *ConnectionDialog) MoveSelection(delta int) {
 		return
 	}
 
-	// Get the list size based on current section (using filtered lists)
-	listSize := 0
+	c.normalizeSelection()
+	historySize, discoveredSize := c.visibleSectionSizes()
+	listSize := discoveredSize
 	if c.InHistorySection {
-		listSize = len(c.GetFilteredHistory())
-		if listSize > 5 {
-			listSize = 5 // Limit to 5 displayed history items
-		}
-	} else {
-		listSize = len(c.GetFilteredDiscovered())
-		if listSize > 3 {
-			listSize = 3 // Limit to 3 displayed discovered items
-		}
+		listSize = historySize
 	}
 
 	if listSize == 0 {
-		c.SelectedIndex = 0
 		return
 	}
 
 	c.SelectedIndex += delta
 	if c.SelectedIndex < 0 {
-		// Moving up past the top
-		if c.InHistorySection {
-			// At top of history, stay there
-			c.SelectedIndex = 0
-		} else {
-			// At top of discovered, move back to history (bottom)
+		// Moving up from discovered can only enter visible history rows.
+		if !c.InHistorySection && historySize > 0 {
 			c.InHistorySection = true
-			historySize := len(c.HistoryEntries)
-			if historySize > 5 {
-				historySize = 5
-			}
-			if historySize > 0 {
-				c.SelectedIndex = historySize - 1
-			} else {
-				c.SelectedIndex = 0
-			}
+			c.SelectedIndex = historySize - 1
+		} else {
+			c.SelectedIndex = 0
 		}
 	} else if c.SelectedIndex >= listSize {
-		// Moving down past the bottom
-		if c.InHistorySection {
-			// At bottom of history, move to discovered (top)
+		// Moving down from history can only enter visible discovered rows.
+		if c.InHistorySection && discoveredSize > 0 {
 			c.InHistorySection = false
 			c.SelectedIndex = 0
 		} else {
-			// At bottom of discovered, stay there
 			c.SelectedIndex = listSize - 1
 		}
 	}
 }
 
-// SwitchSection switches between history and discovered sections
+// visibleSectionSizes uses the same limits as the rendered lists.
+func (c *ConnectionDialog) visibleSectionSizes() (history, discovered int) {
+	return min(len(c.GetFilteredHistory()), 5), min(len(c.GetFilteredDiscovered()), 3)
+}
+
+// normalizeSelection keeps the cursor in a visible, non-empty section when
+// asynchronous discovery, history updates or a search change the lists.
+func (c *ConnectionDialog) normalizeSelection() {
+	historySize, discoveredSize := c.visibleSectionSizes()
+	if c.InHistorySection && historySize == 0 && discoveredSize > 0 {
+		c.InHistorySection = false
+		c.SelectedIndex = 0
+	} else if !c.InHistorySection && discoveredSize == 0 && historySize > 0 {
+		c.InHistorySection = true
+		c.SelectedIndex = 0
+	}
+	listSize := discoveredSize
+	if c.InHistorySection {
+		listSize = historySize
+	}
+	if c.SelectedIndex < 0 || c.SelectedIndex >= listSize {
+		c.SelectedIndex = 0
+	}
+}
+
+// SwitchSection switches between history and discovered sections.
 func (c *ConnectionDialog) SwitchSection() {
+	historySize, discoveredSize := c.visibleSectionSizes()
+	if historySize == 0 || discoveredSize == 0 {
+		c.normalizeSelection()
+		return
+	}
 	c.InHistorySection = !c.InHistorySection
 	c.SelectedIndex = 0 // Reset selection when switching sections
 }
@@ -492,6 +503,7 @@ func (c *ConnectionDialog) ExitSearchMode(clearSearch bool) {
 	// Reset selection to first item
 	c.SelectedIndex = 0
 	c.InHistorySection = true
+	c.normalizeSelection()
 }
 
 // GetFilteredHistory returns history entries matching the search query
@@ -602,17 +614,13 @@ func (c *ConnectionDialog) GetManualConfig() (models.ConnectionConfig, error) {
 // SetDiscoveredInstances updates the list of discovered instances
 func (c *ConnectionDialog) SetDiscoveredInstances(instances []models.DiscoveredInstance) {
 	c.DiscoveredInstances = instances
-	if !c.InHistorySection && c.SelectedIndex >= len(instances) {
-		c.SelectedIndex = 0
-	}
+	c.normalizeSelection()
 }
 
 // SetHistoryEntries updates the list of connection history entries
 func (c *ConnectionDialog) SetHistoryEntries(entries []models.ConnectionHistoryEntry) {
 	c.HistoryEntries = entries
-	if c.InHistorySection && c.SelectedIndex >= len(entries) {
-		c.SelectedIndex = 0
-	}
+	c.normalizeSelection()
 }
 
 func mustParseInt(s string, defaultVal int) int {
